@@ -7,7 +7,7 @@
 
 ## How to use this doc
 
-This file holds only what is still open. Check it before starting work, and add an item the same turn something is deferred. Check the highest ID in use before numbering a new one (tails: **B51, D65, R28**).
+This file holds only what is still open. Check it before starting work, and add an item the same turn something is deferred. Check the highest ID in use before numbering a new one (tails: **B51, D66, R28**).
 
 When an item is fixed, copy its block to `../archive/tech_debt_archive.md` with `✅ Fixed S<N>` and remove it here.
 
@@ -91,7 +91,6 @@ B = broken but shipped. D = deferred or partial. R = roadmap, not v1.
 | D54 | Search: later steps (typo tolerance, multilingual, cache) | Medium |
 | D55 | Anonymous users not blocked from logistics pool; no prohibited-goods list | Medium-High |
 | D56 | A buyer cannot dispute an order that never arrives | Medium-High |
-| D57 | Order status changes logged as "system", not the person | Medium |
 | D58 | Identity has drifted from Principle 3 (passwords, cryptographic identity) | Medium |
 | D59 | KYC verification is a stub | Medium-High |
 | D60 | Rebuild disputes to the confirmed model | High |
@@ -100,6 +99,7 @@ B = broken but shipped. D = deferred or partial. R = roadmap, not v1.
 | D63 | Seller-set advance (deposit) | Low, later |
 | D64 | Product visibility states differ from the spec | Low-Medium |
 | D65 | Reference client: clean-up and marketplace-entrepreneur tools | Medium |
+| D66 | Order timeline shows the raw `changed_by` string | Low |
 | R1 | Provider pitches sellers (Scenario 4) | Roadmap |
 | R2 | Multi-vendor logistics consolidation | Roadmap |
 | R3 | Reverse logistics financial flow | Roadmap |
@@ -573,12 +573,6 @@ D40 (link a quote to the RFQ it answers with `quote_request_id`) fixes the first
 **Fix:** Pam to decide the pre-delivery path and the window after delivery.
 **Priority:** Medium-High.
 
-### D57. Order status changes are logged as "system", not the person
-**What:** `updateStatus` always records `changedBy: 'system'` (the code comment says it should be the user's DID).
-**Where:** `order.service.ts` (line 214).
-**Fix:** Pass the caller's DID through. Matters for dispute evidence.
-**Priority:** Medium.
-
 ### D58. Identity has drifted from Principle 3
 **What:** `operations.md` Principle 3 says identity is cryptographic (secp256k1) and the protocol never holds passwords. The code stores a bcrypt hash of each KYC user's password, identities are UUID-based DIDs, and a Nostr identity cannot authenticate with its key. KYC identities also store personal data in the protocol database (business name, registration number, owner name, address, phone, email, tax ID, document references), which conflicts with "the protocol never holds KYC documents" and with the position that courts deal with the marketplace.
 **Where:** `layer0-identity/identity.service.ts` (lines 45 to 70, 235), `src/api/routes/identity.routes.ts`.
@@ -748,5 +742,11 @@ US eliminating $800 de minimis for some corridors. Surface "expect duties" warni
 ### R28. Rating average for small counts
 **What:** The formula uses the raw average, so a single 5-star rating gives the full 100-point rating bonus. Later: smooth small counts (for example, count the average only from 3 ratings, or pull it toward a prior).
 **Priority:** Roadmap. Found S44.
+
+### D66. The order timeline shows the raw `changed_by` string
+**What:** `GET /api/v1/orders/:id/history` returns `changedBy` as stored, and `OrderTimeline` renders the first 30 characters of it (`By: {change.changedBy.slice(0, 30)}...`). Since D57 that is a DID, so a buyer or vendor now sees `By: did:rangkai:buyer-1...` where it used to read `By: system`. The information is correct and more useful, but it is not readable, and every DID truncates at the same point.
+**Where:** `rangkai-marketplace/components/orders/OrderTimeline.tsx` (lines 79 to 81), fed by `src/api/routes/order.routes.ts` (`GET /:id/history`). Found while fixing D57, S45.
+**Fix:** Either label the role from the order (buyer, vendor, logistics provider) and show the name only on the detail view, or resolve the DID to a display name. Needs a product decision about what a dispute reader should see, and neither Next app has a test runner yet (B51).
+**Priority:** Low. Cosmetic; the stored value is right.
 
 **END OF OPEN TECH DEBT**

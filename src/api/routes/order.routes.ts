@@ -310,7 +310,7 @@ router.post(
       }
 
       // Mark as paid
-      await orderService.markAsPaid(id, 'payment_' + Date.now());
+      await orderService.markAsPaid(id, 'payment_' + Date.now(), userDid);
 
       const updatedOrder = await orderService.getOrderById(id);
       emitOrderEvent('order.paid', 
@@ -415,7 +415,7 @@ router.post(
         );
       }
 
-      await orderService.markAsShipped(id, trackingNumber, logisticsProviderId);
+      await orderService.markAsShipped(id, trackingNumber, logisticsProviderId, userDid);
       const updatedOrder = await orderService.getOrderById(id);
       emitOrderEvent('order.shipped', 
         {
@@ -474,7 +474,7 @@ router.post(
         );
       }
 
-      await orderService.markAsDelivered(id);
+      await orderService.markAsDelivered(id, userDid);
       const updatedOrder = await orderService.getOrderById(id);
       emitOrderEvent('order.delivered', 
         {
@@ -526,7 +526,7 @@ router.post(
       }
 
       // Complete order
-      await orderService.completeOrder(id);
+      await orderService.completeOrder(id, userDid);
       const updatedOrder = await orderService.getOrderById(id);
       emitOrderEvent('order.completed', 
         {

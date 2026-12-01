@@ -95,7 +95,12 @@ export class PaymentScheduler {
           if (status?.confirmed) {
             // Payment confirmed — mark order as paid
             const orderService = new OrderService(this.opts.supabase);
-            await orderService.markAsPaid(record.order_id, status.txid || `btc_${Date.now()}`);
+            // D57: no person acted; on-chain payment confirmed by this job.
+            await orderService.markAsPaid(
+              record.order_id,
+              status.txid || `btc_${Date.now()}`,
+              'system'
+            );
 
             // Create escrow
             const escrowService = new EscrowService(this.opts.supabase);

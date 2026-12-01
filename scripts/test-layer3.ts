@@ -123,6 +123,7 @@ async function testLayer3() {
   await orderService.updateStatus({
     orderId: orderResponse.orderId,
     newStatus: 'paid',
+    changedBy: testVendorDid,
     reason: 'Test payment confirmed'
   });
   console.log('   Status:', 'paid');
@@ -131,6 +132,7 @@ async function testLayer3() {
   await orderService.updateStatus({
     orderId: orderResponse.orderId,
     newStatus: 'confirmed',
+    changedBy: testVendorDid,
     reason: 'Test order confirmed by vendor'
   });
   console.log('   Status:', 'confirmed');

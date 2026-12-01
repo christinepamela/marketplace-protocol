@@ -161,7 +161,7 @@ export class OrderService {
    * Update order status (state machine)
    */
   async updateStatus(request: UpdateOrderStatusRequest): Promise<void> {
-    const { orderId, newStatus, reason, metadata } = request;
+    const { orderId, newStatus, changedBy, reason, metadata } = request;
     
     // Get current order
     const order = await this.getOrderById(orderId);
@@ -211,7 +211,7 @@ export class OrderService {
       orderId,
       fromStatus: oldStatus,
       toStatus: newStatus,
-      changedBy: 'system', // Should be actual user DID
+      changedBy,
       reason,
       timestamp: new Date(),
       metadata
@@ -221,7 +221,11 @@ export class OrderService {
   /**
    * Mark order as paid
    */
-  async markAsPaid(orderId: string, paymentId: string): Promise<void> {
+  async markAsPaid(
+    orderId: string,
+    paymentId: string,
+    changedBy: string
+  ): Promise<void> {
   // Get the order
   const order = await this.getOrderById(orderId);
   if (!order) throw new Error('Order not found');
@@ -230,6 +234,7 @@ export class OrderService {
   await this.updateStatus({
     orderId,
     newStatus: 'paid',
+    changedBy,
     reason: 'Payment confirmed',
     metadata: { paymentId }
   });
@@ -252,6 +257,7 @@ export class OrderService {
     await this.updateStatus({
       orderId,
       newStatus: 'confirmed',
+      changedBy: vendorDid,
       reason: 'Vendor confirmed order'
     });
   }
@@ -261,8 +267,9 @@ export class OrderService {
    */
   async markAsShipped(
     orderId: string,
-    trackingNumber?: string,
-    logisticsProviderId?: string
+    trackingNumber: string | undefined,
+    logisticsProviderId: string | undefined,
+    changedBy: string
   ): Promise<void> {
     const order = await this.getOrderById(orderId);
     if (!order) throw new Error('Order not found');
@@ -275,6 +282,7 @@ export class OrderService {
     await this.updateStatus({
       orderId,
       newStatus: 'shipped',
+      changedBy,
       reason: 'Order shipped',
       metadata: { trackingNumber, logisticsProviderId }
     });
@@ -283,10 +291,11 @@ export class OrderService {
   /**
    * Mark order as delivered
    */
-  async markAsDelivered(orderId: string): Promise<void> {
+  async markAsDelivered(orderId: string, changedBy: string): Promise<void> {
     await this.updateStatus({
       orderId,
       newStatus: 'delivered',
+      changedBy,
       reason: 'Order delivered'
     });
   }
@@ -294,10 +303,11 @@ export class OrderService {
   /**
    * Complete order (release escrow)
    */
-  async completeOrder(orderId: string): Promise<void> {
+  async completeOrder(orderId: string, changedBy: string): Promise<void> {
     await this.updateStatus({
       orderId,
       newStatus: 'completed',
+      changedBy,
       reason: 'Order completed, funds released'
     });
   }
@@ -320,6 +330,7 @@ export class OrderService {
     await this.updateStatus({
       orderId,
       newStatus: 'cancelled',
+      changedBy: cancelledBy,
       reason,
       metadata: { cancelledBy }
     });

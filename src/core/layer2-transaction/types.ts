@@ -528,6 +528,13 @@ export interface ProcessPaymentRequest {
 export interface UpdateOrderStatusRequest {
   orderId: string;
   newStatus: OrderStatus;
+  /**
+   * DID of the identity that changed the status (D57). Required: the status log
+   * is dispute evidence, so a caller has to say who acted. Where no person
+   * acted -- a payment webhook, or the scheduler confirming a payment -- the
+   * caller passes 'system'.
+   */
+  changedBy: string;
   reason?: string;
   metadata?: Record<string, any>;
 }

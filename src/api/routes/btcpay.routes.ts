@@ -57,7 +57,8 @@ router.post('/', async (req: Request, res: Response) => {
           break;
         }
 
-        await orderService.markAsPaid(orderId, `btcpay_${event.invoiceId}`);
+        // D57: no person acted; the payment provider confirmed it.
+        await orderService.markAsPaid(orderId, `btcpay_${event.invoiceId}`, 'system');
         await escrowService.createEscrow(orderId, order.total);
 
         console.log(`[BTCPayWebhook] Order ${orderId} paid via BTCPay (${event.invoiceId})`);

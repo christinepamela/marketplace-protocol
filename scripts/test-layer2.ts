@@ -129,7 +129,7 @@ async function testLayer2() {
 
   // Test 5: Mark order as paid (creates escrow)
   console.log('\n--- Test 5: Mark Order as Paid ---');
-  await orderService.markAsPaid(createResponse.orderId, payment.id);
+  await orderService.markAsPaid(createResponse.orderId, payment.id, testBuyerDid);
   const escrowCreated = await escrowService.createEscrow(
   createResponse.orderId,
   order!.total
@@ -161,7 +161,8 @@ async function testLayer2() {
   await orderService.markAsShipped(
     createResponse.orderId,
     'TRACK123456',
-    'logistics-provider-1'
+    'logistics-provider-1',
+    testVendorDid
   );
   const shippedOrder = await orderService.getOrderById(createResponse.orderId);
   console.log('✅ Order shipped');
@@ -170,7 +171,7 @@ async function testLayer2() {
 
   // Test 9: Mark as delivered
   console.log('\n--- Test 9: Mark as Delivered ---');
-  await orderService.markAsDelivered(createResponse.orderId);
+  await orderService.markAsDelivered(createResponse.orderId, testBuyerDid);
   const deliveredOrder = await orderService.getOrderById(createResponse.orderId);
   console.log('✅ Order delivered');
   console.log('   Status:', deliveredOrder?.status);
@@ -178,7 +179,7 @@ async function testLayer2() {
 
   // Test 10: Complete order (release escrow)
   console.log('\n--- Test 10: Complete Order (Release Escrow) ---');
-  await orderService.completeOrder(createResponse.orderId);
+  await orderService.completeOrder(createResponse.orderId, testBuyerDid);
   const completedOrder = await orderService.getOrderById(createResponse.orderId);
   console.log('✅ Order completed');
   console.log('   Status:', completedOrder?.status);
@@ -219,6 +220,7 @@ async function testLayer2() {
     await orderService.updateStatus({
       orderId: newOrder.orderId,
       newStatus: 'completed',
+      changedBy: testBuyerDid,
       reason: 'Invalid transition test'
     });
     console.log('❌ State machine validation failed - invalid transition allowed');

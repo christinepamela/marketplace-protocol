@@ -79,8 +79,8 @@ router.post(
             break;
           }
 
-          // Mark order as paid
-          await orderService.markAsPaid(orderId, intent.id);
+          // Mark order as paid. D57: no person acted; Stripe confirmed it.
+          await orderService.markAsPaid(orderId, intent.id, 'system');
 
           // Create escrow
           await escrowService.createEscrow(orderId, order.total);
@@ -112,7 +112,8 @@ router.post(
             break;
           }
 
-          await orderService.markAsPaid(orderId, session.payment_intent || session.id);
+          // D57: no person acted; Stripe confirmed it.
+          await orderService.markAsPaid(orderId, session.payment_intent || session.id, 'system');
           await escrowService.createEscrow(orderId, order.total);
 
           console.log(`[StripeWebhook] Order ${orderId} marked as paid via Stripe Checkout (${session.id})`);
