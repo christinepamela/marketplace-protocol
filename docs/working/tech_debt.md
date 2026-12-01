@@ -1,13 +1,13 @@
 # Tech Debt: open items
 
-**Last updated:** 2026-11-26 (Session 44)
+**Last updated:** 2026-12-01 (Session 45)
 **Closed items:** `../archive/tech_debt_archive.md`  |  **Companion docs:** `operations.md`, `troubleshooting.md`
 
 ---
 
 ## How to use this doc
 
-This file holds only what is still open. Check it before starting work, and add an item the same turn something is deferred. Check the highest ID in use before numbering a new one (tails: **B51, D66, R28**).
+This file holds only what is still open. Check it before starting work, and add an item the same turn something is deferred. Check the highest ID in use before numbering a new one (tails: **B52, D67, R28**).
 
 When an item is fixed, copy its block to `../archive/tech_debt_archive.md` with `✅ Fixed S<N>` and remove it here.
 
@@ -55,6 +55,7 @@ B = broken but shipped. D = deferred or partial. R = roadmap, not v1.
 | B47 | Reputation starting scores and the 500 maximum disagree with the formula | Medium |
 | B50 | SIGTERM and SIGINT each run two handlers, and the entry point's exits the process before the graceful close finishes | Low-Medium |
 | B51 | Neither Next app (`rangkai-marketplace`, `logistics-marketplace`) has a test runner | Medium |
+| B52 | Bitcoin payment-status route writes escrow with no amount | High, before real funds |
 | D5 | No HS code on products | Medium-High |
 | D6 | Currency layer absent | Medium |
 | D7 | Provider rating field exists but isn't populated | Medium |
@@ -100,6 +101,7 @@ B = broken but shipped. D = deferred or partial. R = roadmap, not v1.
 | D64 | Product visibility states differ from the spec | Low-Medium |
 | D65 | Reference client: clean-up and marketplace-entrepreneur tools | Medium |
 | D66 | Order timeline shows the raw `changed_by` string | Low |
+| D67 | Some order status changes never reach `order_status_log` | Medium-High |
 | R1 | Provider pitches sellers (Scenario 4) | Roadmap |
 | R2 | Multi-vendor logistics consolidation | Roadmap |
 | R3 | Reverse logistics financial flow | Roadmap |
@@ -332,6 +334,12 @@ Interacts with B20: weight bounds are the one matcher filter with no graceful-de
 **Where:** both app folders (`package.json`, a new `jest.config`, a setup file).
 **Fix:** Add jest with `next/jest` and `@testing-library/react` to each app, plus one smoke test per app that renders a real component, so the runner is proven to work. Wire each into that app's `npm test`. Do not change any app behaviour in the same branch. Report the new `tsc` and test baselines.
 **Priority:** Medium. It unlocks the frontend items for the agent with real evidence. Approved by Pam, S44; pre-approved for stage 2.
+
+### B52. Bitcoin payment-status route writes the escrow row without an amount
+**What:** When `GET /bitcoin/payment-status/:orderId` finds a confirmed payment, it builds the escrow amount from `order.total_amount` and `order.total_currency`. `orders` has no such columns; it has `total` (jsonb). So the amount and currency are both empty. The route also ignores the errors from its order update and its escrow insert. The marketplace calls this route (`app/api/orders/[id]/bitcoin-status/route.ts`).
+**Where:** `src/api/routes/bitcoin.routes.ts` (line 175 and the two writes around it). Found S45: columns of `orders` confirmed by a read-only query; the columns of `escrows` were not checked and no bad row has been looked for.
+**Fix:** Mark the order paid and create the escrow the same way the webhooks and scheduler do (`markAsPaid`, `createEscrow`), and check errors. Money and escrow, so a human decision first. Related: D67.
+**Priority:** High, before real funds.
 
 ### D5. No HS code on products
 **What:** Required for international shipping.
@@ -748,5 +756,11 @@ US eliminating $800 de minimis for some corridors. Surface "expect duties" warni
 **Where:** `rangkai-marketplace/components/orders/OrderTimeline.tsx` (lines 79 to 81), fed by `src/api/routes/order.routes.ts` (`GET /:id/history`). Found while fixing D57, S45.
 **Fix:** Either label the role from the order (buyer, vendor, logistics provider) and show the name only on the detail view, or resolve the DID to a display name. Needs a product decision about what a dispute reader should see, and neither Next app has a test runner yet (B51).
 **Priority:** Low. Cosmetic; the stored value is right.
+
+### D67. Some order status changes never reach `order_status_log`
+**What:** Several paths write `orders.status` directly instead of going through `OrderService.updateStatus`, so they leave no history row and skip the state-machine check: the Bitcoin payment-status route (sets `paid` and creates an escrow row), delivery handling in the tracking service (sets `delivered`), and the dispute service (on resolution, and `disputed` when a dispute opens). D57 records who acted only for changes that go through `updateStatus`, so the history used as dispute evidence still has gaps.
+**Where:** `src/api/routes/bitcoin.routes.ts` (`GET /payment-status/:orderId`), `src/core/layer3-logistics/tracking.service.ts` (`handleDelivery`), `src/core/layer4-trust/dispute.service.ts` (the order update on resolution, and `pauseEscrow`). Found reviewing D57, S45, by reading the code; not observed in data.
+**Fix:** Route these through `updateStatus`, or log from each, and decide what actor each records. Touches payment, escrow and disputes, so it needs a human decision first.
+**Priority:** Medium-High.
 
 **END OF OPEN TECH DEBT**
