@@ -69,7 +69,7 @@ Rangkai is an open protocol for cross-border small-business B2B trade: federated
 | 1 | Pam names the item. You propose a patch. | B37, B39 |
 | 2 | Same, and you also update `tech_debt.md` and the archive in the patch | Start here once an item at Level 1 has passed review |
 | 3 | You may choose a low-risk item yourself, from the pre-approved list only (stage 2, granted by Pam 26 Nov S44) | **Pre-approved list: B39, D39 (quote service only), D48, D68, D69** (B46, B17, B44, D57 and B51 are done). Added by Pam, S45. Pam approved this list on 26 Nov S44 from the triage (`docs/working/triage.md`); it grows only when Pam adds to it |
-| Human decision first | Do not start without Pam | B26 to B28, B31 to B35, **B42, B43, B45 and B47** (reputation design: decided in principle S44; Pam and Claude split it into branches before an agent starts), B50 (scheduler shutdown), B52 and D70 (named exception below), D71, D58, D59, D60, D62, D63, anything touching a key, a payout or the council |
+| Human decision first | Do not start without Pam | B26 to B28, B31 to B35, **B42, B43, B45 and B47** (reputation design: decided in principle S44; Pam and Claude split it into branches before an agent starts), B50 (scheduler shutdown), B52, D70 and D71 (named exception below), D58, D59, D60, D62, D63, anything touching a key, a payout or the council |
 
 Anything not listed: ask.
 
@@ -77,7 +77,7 @@ Anything not listed: ask.
 
 An exception lets the agent build one named item from the "Human decision first" row, after Pam has recorded the decision in the item. It does not move the agent up a stage and does not touch the "Never, at any stage" list: the agent still never moves money, uses a service key, writes to the live database, merges or pushes. Pam names the item; the agent does not pick it.
 
-- **S45: B52 and D70** (status and escrow-creation code near money; the decisions are written into both items in `tech_debt.md`). Claude reads every line of both patches and Pam approves each one. Order of work, assigned by Pam: B52, then D68, D69, D70, one at a time.
+- **S45: B52, D71 and D70** (status, escrow and payment code near money; the decisions are written into the three items in `tech_debt.md`). These are done with database functions: Claude drafts the SQL, Pam runs it on the test data, and only then does the agent build the code that calls it (`supabase.rpc`), with tests that stub `rpc`. The agent never writes SQL to the live database and never uses a service key; the SQL is committed under `supabase/migrations/`. Claude reads every line of the patches and Pam approves each one. Order of work, assigned by Pam: the SQL first, then B52 and D71 together, then D70. D68 and D69 are ordinary approved items and can run meanwhile.
 
 ## Worked example: B30 (search text in the filter string)
 
