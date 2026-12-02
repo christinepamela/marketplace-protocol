@@ -37,6 +37,7 @@ Rangkai is an open protocol for cross-border small-business B2B trade: federated
 **Schema and tests**
 - A column name comes from the real database, never from other code and never from a test stub. Ask Pam to run a read-only query on `information_schema.columns` and paste it. (B41: the rating code used `did`, the table has `vendor_did`, and the tests passed because the stub accepted both.)
 - Ask for that query **before** you write the stub, in your channel, and wait for the answer. This applies even when your patch adds no new column. Saying afterwards that the columns were not checked is not enough. (D57: the stub's columns were taken from the service code. They matched when Pam ran the query, but the order was wrong.) **Skipping this again moves you down one stage.**
+- A stub also enforces every unique index the real table has (ask Pam for `pg_indexes`), so a duplicate insert fails a test the way it fails in the database. (S45: `escrows` has a unique index on `order_id`.)
 - A stub must model the real schema: hold only the real columns and reject a filter on a column that does not exist, so a wrong name fails a test instead of passing.
 - When a fix would make a code path run live for the first time, say what else in that path then goes live (for example another bug), and put that in the item's deploy note.
 
@@ -67,10 +68,16 @@ Rangkai is an open protocol for cross-border small-business B2B trade: federated
 |---|---|---|
 | 1 | Pam names the item. You propose a patch. | B37, B39 |
 | 2 | Same, and you also update `tech_debt.md` and the archive in the patch | Start here once an item at Level 1 has passed review |
-| 3 | You may choose a low-risk item yourself, from the pre-approved list only (stage 2, granted by Pam 26 Nov S44) | **Pre-approved list: B39, D39 (quote service only), D48** (B46, B17, B44, D57 and B51 are done). Added by Pam, S45. Pam approved this list on 26 Nov S44 from the triage (`docs/working/triage.md`); it grows only when Pam adds to it |
-| Human decision first | Do not start without Pam | B26 to B28, B31 to B35, **B42, B43, B45 and B47** (reputation design: decided in principle S44; Pam and Claude split it into branches before an agent starts), B50 (scheduler shutdown), B52, D67, D58, D59, D60, D62, D63, anything touching a key, a payout or the council |
+| 3 | You may choose a low-risk item yourself, from the pre-approved list only (stage 2, granted by Pam 26 Nov S44) | **Pre-approved list: B39, D39 (quote service only), D48, D68, D69** (B46, B17, B44, D57 and B51 are done). Added by Pam, S45. Pam approved this list on 26 Nov S44 from the triage (`docs/working/triage.md`); it grows only when Pam adds to it |
+| Human decision first | Do not start without Pam | B26 to B28, B31 to B35, **B42, B43, B45 and B47** (reputation design: decided in principle S44; Pam and Claude split it into branches before an agent starts), B50 (scheduler shutdown), B52 and D70 (named exception below), D71, D58, D59, D60, D62, D63, anything touching a key, a payout or the council |
 
 Anything not listed: ask.
+
+## Named exceptions (granted by Pam)
+
+An exception lets the agent build one named item from the "Human decision first" row, after Pam has recorded the decision in the item. It does not move the agent up a stage and does not touch the "Never, at any stage" list: the agent still never moves money, uses a service key, writes to the live database, merges or pushes. Pam names the item; the agent does not pick it.
+
+- **S45: B52 and D70** (status and escrow-creation code near money; the decisions are written into both items in `tech_debt.md`). Claude reads every line of both patches and Pam approves each one. Order of work, assigned by Pam: B52, then D68, D69, D70, one at a time.
 
 ## Worked example: B30 (search text in the filter string)
 

@@ -7,7 +7,7 @@
 
 ## How to use this doc
 
-This file holds only what is still open. Check it before starting work, and add an item the same turn something is deferred. Check the highest ID in use before numbering a new one (tails: **B53, D67, R28**).
+This file holds only what is still open. Check it before starting work, and add an item the same turn something is deferred. Check the highest ID in use before numbering a new one (tails: **B54, D71, R28**).
 
 When an item is fixed, copy its block to `../archive/tech_debt_archive.md` with `✅ Fixed S<N>` and remove it here.
 
@@ -56,6 +56,7 @@ B = broken but shipped. D = deferred or partial. R = roadmap, not v1.
 | B50 | SIGTERM and SIGINT each run two handlers, and the entry point's exits the process before the graceful close finishes | Low-Medium |
 | B52 | Bitcoin payment-status route writes escrow with no amount | High, before real funds |
 | B53 | The Next apps do not install reproducibly from a fresh clone (undeclared SDK dependency, unbuilt SDK dist, two lockfiles) | Medium |
+| B54 | Both Next apps run `next@14.2.15`, which npm reports as vulnerable | Medium, before any public deploy |
 | D5 | No HS code on products | Medium-High |
 | D6 | Currency layer absent | Medium |
 | D7 | Provider rating field exists but isn't populated | Medium |
@@ -101,7 +102,10 @@ B = broken but shipped. D = deferred or partial. R = roadmap, not v1.
 | D64 | Product visibility states differ from the spec | Low-Medium |
 | D65 | Reference client: clean-up and marketplace-entrepreneur tools | Medium |
 | D66 | Order timeline shows the raw `changed_by` string | Low |
-| D67 | Some order status changes never reach `order_status_log` | Medium-High |
+| D68 | A delivery scan writes the order's status directly (no state machine, no history) | Medium-High |
+| D69 | Automated status changes are all logged as plain `'system'` | Medium |
+| D70 | The dispute service writes order status directly (no state machine, no history) | Medium-High |
+| D71 | Every payment path marks an order paid and creates its escrow in two separate steps | High, before real funds |
 | R1 | Provider pitches sellers (Scenario 4) | Roadmap |
 | R2 | Multi-vendor logistics consolidation | Roadmap |
 | R3 | Reverse logistics financial flow | Roadmap |
@@ -331,10 +335,13 @@ Interacts with B20: weight bounds are the one matcher filter with no graceful-de
 **Decided (Pam, S45):** `index.ts` owns the signal handlers and the ones in `server.ts` are removed. Shutdown waits for running scheduler jobs, the HTTP server and the WebSocket manager, with a 30 second limit. `scheduler.stop()` today only clears the timers and does not wait for a running job. Not on the agent's list.
 **Priority:** Low-Medium for now; **before real funds** it matters more, because the entry point's immediate exit can cut a scheduler job (a payout) in the middle of its run. Found S44 while checking that nothing relies on the heartbeat timer to keep the process alive (B49). Reported, not fixed.
 
-### B52. Bitcoin payment-status route writes the escrow row without an amount
-**What:** When `GET /bitcoin/payment-status/:orderId` finds a confirmed payment, it builds the escrow amount from `order.total_amount` and `order.total_currency`. `orders` has no such columns; it has `total` (jsonb). So the amount and currency are both empty. The route also ignores the errors from its order update and its escrow insert. The marketplace calls this route (`app/api/orders/[id]/bitcoin-status/route.ts`).
-**Where:** `src/api/routes/bitcoin.routes.ts` (line 175 and the two writes around it). Found S45. Columns of `orders` and `escrows` confirmed by read-only queries (`escrows`: id, order_id, amount, status, rules, held_at, release_scheduled_at, released_at, refunded_at, dispute_id). The `escrows` table has one row, made 11 June 2026, status `held`, `amount` = `{}`: consistent with this bug, since only this route and `EscrowService.createEscrow` insert escrow rows and the service is given the amount. Which of them made that row is not proven. By reading, this route and the scheduler's `markAsPaid` plus `createEscrow` can both run for one payment, because the route's update has no `status = 'payment_pending'` guard, which would give two escrow rows; not verified.
-**Fix:** Mark the order paid and create the escrow the same way the webhooks and scheduler do (`markAsPaid`, `createEscrow`), and check errors. Money and escrow, so a human decision first. Related: D67.
+### B52. Bitcoin payment-status route marks the order paid and writes an empty escrow
+**What:** When `GET /bitcoin/payment-status/:orderId` finds a confirmed payment, it updates the order with a direct write (`status: 'paid'`, `payment_status`, `paid_at`, but not `escrow_status`) and inserts an escrow row whose amount is built from `order.total_amount` and `order.total_currency`. `orders` has no such columns (it has `total`, jsonb), so the amount is empty. Both writes ignore their errors. The marketplace calls this route (`rangkai-marketplace/app/api/orders/[id]/bitcoin-status/route.ts`).
+**Confirmed S45 by Pam's read-only queries:** the `escrows` table has one row, `amount = {}`, status `held`, for order `f0215cb7-3349-40c2-aab8-1631ef0a4e25`, a 10.3 USD test order from 11 June that is `paid` with `escrow_status = none`. Only this route produces that pair, so the route is the proven source. `escrows` columns: id, order_id, amount, status, rules, held_at, release_scheduled_at, released_at, refunded_at, dispute_id. A unique index `escrows_order_id_key` on `order_id` means a second escrow for an order is impossible (the insert fails).
+**The race:** if this route marks the order paid before the scheduler's Bitcoin monitor does, the scheduler's `markAsPaid` throws (`paid` to `paid` is not a valid transition) and its correct escrow, built from the real total, is never created. This route's empty row is then the only one.
+**What "paid" means (rule, Pam, S45):** for the buyer, paid means the money has left them; for the seller and the ecosystem it means the money is held in escrow until the order is delivered and the hold has passed. So `paid` must always mean "escrow held": every path that sets `paid` must also set `escrow_status = held` and create exactly one escrow with the real amount (see D71 for the other paths).
+**Where:** `src/api/routes/bitcoin.routes.ts` (`GET /payment-status/:orderId`, the order update and the escrow insert, about lines 160 to 185).
+**Fix (decided, Pam, S45):** use `OrderService.markAsPaid` and `EscrowService.createEscrow` with the order's real `total`; check every error and surface it; make a repeat call safe (look for an existing escrow first, and treat a unique-index violation on `order_id` as "already done"); use the actor `system:bitcoin-route`. Do not repair or delete the existing bad escrow row or its test order: that is a live database write, which Pam decides after this is fixed. Do not change the escrow hold timing (B33). Built by the agent under a named exception (`agent_brief.md`): Claude reads every line, Pam approves the patch.
 **Priority:** High, before real funds.
 
 ### B53. The Next apps do not install reproducibly from a fresh clone
@@ -342,6 +349,12 @@ Interacts with B20: weight bounds are the one matcher filter with no graceful-de
 **Where:** `logistics-marketplace/package.json`, `packages/sdk/package.json`, root `package.json` (`workspaces`) and `package-lock.json`, `rangkai-marketplace/package-lock.json`.
 **Fix:** Pick one lock source for `rangkai-marketplace` (probably the root, since it is a workspace member) and remove the other; declare `@rangkai/sdk` in `logistics-marketplace`; make a fresh clone build the SDK (a root `postinstall`, or a documented first step). The lock source is Pam's decision.
 **Priority:** Medium. It is why the logistics smoke test mocks the SDK singleton, and it would break a standalone deploy of either app.
+
+### B54. Both Next apps run `next@14.2.15`, which npm reports as vulnerable
+**What:** `npm install` prints "next@14.2.15: This version has a security vulnerability" and links a Next.js security update of December 2025 (seen S45). Which advisory it is, and whether it applies to these apps, is not yet known: the `next` lines of `npm audit` (names and severity) are needed from Pam. The best-known Next 14 advisory, the middleware authorisation bypass CVE-2025-29927 (fixed in 14.2.25), does not apply: neither app has a `middleware` file (checked S45).
+**Where:** `rangkai-marketplace/package.json` and `logistics-marketplace/package.json` (`"next": "14.2.15"`, pinned exactly, with `eslint-config-next` at the same version), their locks and the root lock.
+**Fix:** Probably the latest 14.2.x patch, not a jump to 15, with `eslint-config-next` moved to match. Do B53 first: an upgrade needs a single lock source.
+**Priority:** Medium, before any public deploy. Found S45.
 
 ### D5. No HS code on products
 **What:** Required for international shipping.
@@ -758,13 +771,31 @@ US eliminating $800 de minimis for some corridors. Surface "expect duties" warni
 ### D66. The order timeline shows the raw `changed_by` string
 **What:** `GET /api/v1/orders/:id/history` returns `changedBy` as stored, and `OrderTimeline` renders the first 30 characters of it (`By: {change.changedBy.slice(0, 30)}...`). Since D57 that is a DID, so a buyer or vendor now sees `By: did:rangkai:buyer-1...` where it used to read `By: system`. The information is correct and more useful, but it is not readable, and every DID truncates at the same point.
 **Where:** `rangkai-marketplace/components/orders/OrderTimeline.tsx` (lines 79 to 81), fed by `src/api/routes/order.routes.ts` (`GET /:id/history`). Found while fixing D57, S45.
-**Fix:** Either label the role from the order (buyer, vendor, logistics provider) and show the name only on the detail view, or resolve the DID to a display name. Needs a product decision about what a dispute reader should see, and neither Next app has a test runner yet (B51).
+**Fix (decided, Pam, S45):** role labels (Buyer, Seller, Logistics provider, Automatic), worked out in the marketplace by comparing `changed_by` with the order's `buyerDid`, `vendorDid` and `logisticsProviderId`. Anything starting `system:` shows as "Automatic (payment provider)" and the like; an old plain `system` row shows as "Automatic". The full DID stays visible to arbitrators. No names come from the protocol. It goes on the approved list only after D69 is merged, because it needs the `system:` prefixes to exist.
 **Priority:** Low. Cosmetic; the stored value is right.
 
-### D67. Some order status changes never reach `order_status_log`
-**What:** Several paths write `orders.status` directly instead of going through `OrderService.updateStatus`, so they leave no history row and skip the state-machine check: the Bitcoin payment-status route (sets `paid` and creates an escrow row), delivery handling in the tracking service (sets `delivered`), and the dispute service (on resolution, and `disputed` when a dispute opens). D57 records who acted only for changes that go through `updateStatus`, so the history used as dispute evidence still has gaps.
-**Where:** `src/api/routes/bitcoin.routes.ts` (`GET /payment-status/:orderId`), `src/core/layer3-logistics/tracking.service.ts` (`handleDelivery`), `src/core/layer4-trust/dispute.service.ts` (the order update on resolution, and `pauseEscrow`). Found reviewing D57, S45, by reading the code; not observed in data.
-**Fix:** Route these through `updateStatus`, or log from each, and decide what actor each records. **Decision needed (Pam):** routing these through `updateStatus` enforces `VALID_STATE_TRANSITIONS`, which they skip today, so changes that succeed now would be rejected: a dispute opened on a `paid` order (`paid` may only go to `confirmed`, `cancelled`, `refunded`) and a delivery scan on a `confirmed` order. `updateStatus` also sets `escrow_status` (`held` on paid), which the Bitcoin route's direct update does not. So: enforce the state machine or widen it, and what actor each path records (the pending question from D57: `'system'` or `'system:stripe'`, `'system:tracking'` and the like). Touches payment, escrow and disputes: Pam decides, then the agent can build it one path at a time.
+### D68. A delivery scan writes the order's status directly
+**What:** `TrackingService.handleDelivery` (reached when a shipment is set to `delivered` and from `addProofOfDelivery`) sets `orders.status = 'delivered'` with a direct write. It skips the state machine and writes no `order_status_log` row; an error is only logged. Split from D67, S45 (D67a).
+**Where:** `src/core/layer3-logistics/tracking.service.ts` (`handleDelivery`, about lines 365 to 385).
+**Fix (decided, Pam, S45):** route it through `OrderService.updateStatus`, enforcing `VALID_STATE_TRANSITIONS`; the table is not widened. A scan on a `confirmed` or `processing` order steps through `shipped`, then `delivered`, with both changes logged, actor `system:tracking`. A scan on a `shipped` order logs one change. If the transition is still invalid (for example the order is `paid`), leave the order unchanged, log a warning and keep the shipment's own delivery record; do not force the status.
+**Priority:** Medium-High. Normal stage-2 work now that the decision is made.
+
+### D69. Automated status changes are all logged as plain 'system'
+**What:** D57 made every caller say who acted. The automated callers pass `'system'`: the Stripe webhook (two sites), the BTCPay webhook and the scheduler's Bitcoin monitor. A reader of the history cannot tell which automation acted. Split from D67, S45 (D67b).
+**Where:** `src/api/routes/stripe.routes.ts`, `src/api/routes/btcpay.routes.ts`, `src/api/scheduler.ts`, and the D57 test that pins `'system'` (`src/core/layer2-transaction/__tests__/order-status-changed-by.test.ts`).
+**Fix (decided, Pam, S45):** the actors are `system:stripe`, `system:btcpay`, `system:bitcoin-monitor` (the scheduler), `system:bitcoin-route` (B52), `system:tracking` (D68) and `system:dispute` (D70). Where a dispute path knows the person who acted, such as the arbiter, record their DID instead. Old `'system'` rows are not rewritten. This item changes the three existing callers and that test; the last three actors are used by their own items.
+**Priority:** Medium. Needed before D66. Normal stage-2 work.
+
+### D70. The dispute service writes order status directly
+**What:** `DisputeService.pauseEscrow` sets `orders.status = 'disputed'`, and `executeResolution` sets `refunded` or `completed` together with `escrow_status`, both by direct write: no state-machine check, no `order_status_log` row, and errors are only logged. `openDispute` already allows a dispute only on a `delivered` order within 72 hours, so a dispute on a `paid` order cannot happen today. `executeResolution` also writes `escrows` and `escrow_log` directly; that part is out of scope here. Split from D67, S45 (D67c).
+**Where:** `src/core/layer4-trust/dispute.service.ts` (`pauseEscrow`, about line 433; `executeResolution`, about lines 241 to 290; the automatic path calls `resolveDispute(..., 'system')` at line 134).
+**Fix (decided, Pam, S45):** route both order writes through `OrderService.updateStatus`. Actor: the buyer's DID when a dispute opens, the arbiter's DID (`resolvedBy`) on resolution, `system:dispute` for the automatic path. Money-adjacent (it decides refund or release), so it is built by the agent under the named exception in `agent_brief.md`: Claude reads every line, Pam approves the patch. **Open before coding:** what happens on resolution when the transition is invalid (for example the earlier `disputed` write never landed), and in what order the escrow update and the order write happen. The agent states its proposal and waits; it does not decide.
 **Priority:** Medium-High.
+
+### D71. Every payment path marks the order paid and creates its escrow in two separate steps
+**What:** `/orders/:id/pay`, both Stripe webhook sites, the BTCPay webhook and the scheduler's Bitcoin monitor call `markAsPaid` and then `createEscrow`. If the second step fails, the order is `paid` with `escrow_status = held` but has no escrow row, and nothing on our side retries it: the scheduler's repeat `markAsPaid` throws (`paid` to `paid`). Whether a webhook retry would repair it was not checked. This breaks the rule that `paid` means escrow held (B52). Found S45 by reading the code; not observed in data. The 7-days-from-payment versus after-delivery hold conflict is already B33.
+**Where:** `src/api/routes/order.routes.ts` (`POST /:id/pay`), `stripe.routes.ts`, `btcpay.routes.ts`, `src/api/scheduler.ts`.
+**Fix:** One place that does both and is safe to repeat (find the existing escrow, treat the unique-index violation as done), then every path uses it. Money and escrow: Pam decides the design first; not on the agent's list.
+**Priority:** High, before real funds. Related: B52, B28, B32, B33.
 
 **END OF OPEN TECH DEBT**
