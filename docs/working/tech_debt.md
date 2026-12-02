@@ -273,6 +273,7 @@ Interacts with B20: weight bounds are the one matcher filter with no graceful-de
 **What:** `SearchService.getSuggestions` (autocomplete) is not called from any route or client. B30 hardened its text handling (same normalisation and LIKE escaping), but it remains unused.
 **Where:** `src/core/layer1-catalog/search.service.ts` (line 176).
 **Fix:** Wire it to a route with the search work (B29 and D54), or remove it.
+**Decided (Pam, S45):** delete the method and the call in `scripts/test-layer1.ts`. Autocomplete is rebuilt with the B29 search work. Pre-approved for stage 2 (Pam, S45).
 **Priority:** Low.
 
 ### B42. `calculateAverageRating` counts only revealed ratings, so a new rating can write 0
@@ -327,6 +328,7 @@ Interacts with B20: weight bounds are the one matcher filter with no graceful-de
 **What:** `src/api/index.ts` registers `process.on('SIGTERM')` and `process.on('SIGINT')` at import (lines 171 and 172), both calling `shutdown()`: stop the scheduler, `wsManager.shutdown()`, then `httpServer.close()` and `process.exit(0)` from the close callback. The real entry point, `src/api/server.ts` (`npm run start:api`), registers its own `SIGTERM` and `SIGINT` handlers (lines 27 and 32) that log and call `process.exit(0)` immediately. `server.ts` imports `index.ts` on line 12, before those registrations, so index's handler is registered first and Node runs listeners in registration order: the graceful close starts, and the entry point's handler exits the process before the close callback can run. By reading, the "Server closed" log never prints, in-flight requests are cut and WebSocket clients are closed without waiting. Importing the app also leaves a signal handler that can call `process.exit(0)` in a test worker. Not verified at runtime: doing so means sending a signal to a real process, and `server.ts` calls `startServer()`, which starts the scheduler and its database jobs.
 **Where:** `src/api/server.ts` (lines 26 to 34), `src/api/index.ts` (lines 159 to 172).
 **Fix:** One handler set, in the entry point or in `index.ts`, with the other removed, and the handler waiting for the HTTP server and the WebSocket manager before exiting.
+**Decided (Pam, S45):** `index.ts` owns the signal handlers and the ones in `server.ts` are removed. Shutdown waits for running scheduler jobs, the HTTP server and the WebSocket manager, with a 30 second limit. `scheduler.stop()` today only clears the timers and does not wait for a running job. Not on the agent's list.
 **Priority:** Low-Medium for now; **before real funds** it matters more, because the entry point's immediate exit can cut a scheduler job (a payout) in the middle of its run. Found S44 while checking that nothing relies on the heartbeat timer to keep the process alive (B49). Reported, not fixed.
 
 ### B51. Neither Next app has a test runner
@@ -464,6 +466,7 @@ each session's handover are the ones worth keeping — label them by session.
 **What:** Plain `Error` throws from service classes (e.g. `quote.service.ts` "Provider already has a pending quote", "This product already has a seller estimate") reach the API error handler untyped and return as HTTP 500 `INTERNAL_ERROR`. These are client errors (conflict/validation) and should be 4xx with proper codes. Systemic across services — routes that throw `ApiError` directly are fine; only service-layer throws are affected. Noticed S38 during D24 testing.
 **Where:** All `src/core/layer*/**.service.ts` throw sites; `src/api/core/errors.ts` / error-handler middleware.
 **Fix:** Either typed error classes in the service layer (e.g. `ConflictError`, `ValidationError` mapped to 409/400) or a mapping layer in the error handler. Decide pattern once, apply incrementally.
+**Decided (Pam, S45):** typed error classes thrown by services and mapped by the error handler to 409/400. One service at a time, starting with `quote.service.ts`. Money services stay with Pam. Pre-approved for stage 2 for `quote.service.ts` only (Pam, S45); other services need a new approval.
 **Priority:** Low-Medium. Cosmetic for dev, but misleading status codes are real API-quality debt for any future marketplace integrating against the protocol.
 
 ### D40. `acceptQuote()` infers context from product-level RFQ history, misclassifying seller standing accepts
@@ -533,6 +536,7 @@ Also noted, cosmetic: the codebase uses `logistics_providers`, `provider_id`, `P
 Surfaced by D43, which returns `reused: true|false` alongside `data` to say whether an RFQ was created or refreshed. Visible to curl, invisible to any SDK consumer. Harmless today because the `ProductForm` call site discards the return value entirely — but D44's manual broadcast button needs exactly this to say "we refreshed your existing request" instead of "sent", and the alternative is folding meta into the row shape, which would leave consumers unable to distinguish row fields from metadata.
 **Where:** `packages/sdk/src/client.ts`, `request()` return.
 **Fix:** Return the envelope, or add a `requestWithMeta()` that does, so existing call sites keep working. Whichever way, it is a shared SDK change and needs a rebuild plus a check of every consuming call site — not a drive-by.
+**Decided (Pam, S45):** add `requestWithMeta()`; `request()` and existing call sites stay unchanged. Pre-approved for stage 2 (Pam, S45).
 **Priority:** Medium. Blocks D44's button copy; nothing broken until then.
 
 ### D49. Quotes carry no destination, and the buyer pending list is scoped by product only

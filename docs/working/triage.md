@@ -58,6 +58,14 @@ Pam's decisions on 26 Nov S44 are recorded here; the tables below are the triage
 - **D32** (`keys/`): Pam deletes it locally after checking `.env`; the item closes when she confirms.
 - Baselines at `678e8a6`: root `tsc` 0, `rangkai-marketplace` `tsc` 14, `npm test` 5 suites / 40 tests.
 
+## Decisions, S45 (1 Dec)
+
+- **D57 done** and merged (`38c17a1`, `fc7b347`). **Approved A list (Pam, 2 Dec S45): B51 (released, one branch per Next app), B39, D39 (quote service only), D48.**
+- **Decided by Pam, details in `tech_debt.md`:** B39 (delete), D39 (typed error classes), D48 (`requestWithMeta()`). They are class A and on the approved list. B50 is decided and stays off the agent's list.
+- D34's question (is `tsc`-only evidence enough) is answered by B51: it waits for the test runner.
+- Class-B questions still open: B20, B21, B23, B24, B25, D5, D7, D12, D23, D28, D30, D35, D44, R21, R22.
+- Baselines after D57: root `tsc` 0, `rangkai-marketplace` `tsc` 14, `npm test` 6 suites / 51 tests.
+
 ---
 
 ## The 99 items
