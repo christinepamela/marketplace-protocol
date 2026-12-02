@@ -60,11 +60,11 @@ Pam's decisions on 26 Nov S44 are recorded here; the tables below are the triage
 
 ## Decisions, S45 (1 Dec)
 
-- **D57 done** and merged (`38c17a1`, `fc7b347`). **Approved A list (Pam, 2 Dec S45): B51 (released, one branch per Next app), B39, D39 (quote service only), D48.**
+- **D57 done** and merged (`38c17a1`, `fc7b347`). **B51 done** (reviewed S45). **Approved A list (Pam, 2 Dec S45): B39, D39 (quote service only), D48.**
 - **Decided by Pam, details in `tech_debt.md`:** B39 (delete), D39 (typed error classes), D48 (`requestWithMeta()`). They are class A and on the approved list. B50 is decided and stays off the agent's list.
-- D34's question (is `tsc`-only evidence enough) is answered by B51: it waits for the test runner.
+- B51 landed: each Next app has a test runner. It was the only reason D34 sat in class B, so **D34 is a candidate for class A** (Pam to approve). D28, D30, D35, R21 and R22 keep their other questions (checkout choice, store shape, flow, product copy, L15 scoping) and stay B.
 - Class-B questions still open: B20, B21, B23, B24, B25, D5, D7, D12, D23, D28, D30, D35, D44, R21, R22.
-- Baselines after D57: root `tsc` 0, `rangkai-marketplace` `tsc` 14, `npm test` 6 suites / 51 tests.
+- Baselines after B51: root `tsc` 0, `rangkai-marketplace` `tsc` 14, `logistics-marketplace` `tsc` 8 (both only with `packages/sdk` built; 62 and 19 without, B53), root `npm test` 6 suites / 51 tests, each app `npm test` 1 suite / 1 test.
 
 ---
 

@@ -47,7 +47,7 @@ Rangkai is an open protocol for cross-border small-business B2B trade: federated
 
 1. The fix is limited to the item. No unrelated cleanup.
 2. A unit test fails before and passes after, and it runs with `npm test`.
-3. `npx tsc --noEmit` shows no new errors. Baselines today (S45, after B51): 0 at the root; 14 in `rangkai-marketplace` (B23) and 8 in `logistics-marketplace` (pre-existing SDK type drift, recorded by B51). `npm test` baseline today: 6 suites, 51 tests passed, none failing. Each Next app also has its own runner now (B51): `cd <app> && npm test` is 1 suite, 1 test. Single test files now exit on their own (B49).
+3. `npx tsc --noEmit` shows no new errors. Baselines today (S45, after B51): 0 at the root; 14 in `rangkai-marketplace` (B23) and 8 in `logistics-marketplace` (pre-existing SDK type drift, recorded by B51). Both counts hold only with `packages/sdk` built (`npm run build -w packages/sdk`); on a fresh clone without that build they are 62 and 19 (B53). Say which you measured. `npm test` baseline today: 6 suites, 51 tests passed, none failing. Each Next app also has its own runner now (B51): `cd <app> && npm test` is 1 suite, 1 test. Single test files now exit on their own (B49).
 4. You say what you could not check.
 5. The `tech_debt.md` entry is updated in the same branch: the item's block is moved to `docs/archive/tech_debt_archive.md` with `**Status:** ✅ Fixed S<number>.` and a one-line summary, the index row is removed, the "tails" line is correct. New problems you found become new items with the next free ID.
 6. You deliver a patch (`git format-patch`) and a report. Pam reads the patch. Say how it applies: Pam merges the branch from the worktree, and a multi-commit patch needs `git am`, not `git apply`. Test the patch in a throwaway clone before you say it applies.
@@ -67,7 +67,7 @@ Rangkai is an open protocol for cross-border small-business B2B trade: federated
 |---|---|---|
 | 1 | Pam names the item. You propose a patch. | B37, B39 |
 | 2 | Same, and you also update `tech_debt.md` and the archive in the patch | Start here once an item at Level 1 has passed review |
-| 3 | You may choose a low-risk item yourself, from the pre-approved list only (stage 2, granted by Pam 26 Nov S44) | **Pre-approved list: B51, B39, D39 (quote service only), D48** (B46, B17, B44 and D57 are done). Added by Pam, S45. B51 is released to start, as two branches, one per Next app Pam approved this list on 26 Nov S44 from the triage (`docs/working/triage.md`); it grows only when Pam adds to it |
+| 3 | You may choose a low-risk item yourself, from the pre-approved list only (stage 2, granted by Pam 26 Nov S44) | **Pre-approved list: B39, D39 (quote service only), D48** (B46, B17, B44, D57 and B51 are done). Added by Pam, S45. Pam approved this list on 26 Nov S44 from the triage (`docs/working/triage.md`); it grows only when Pam adds to it |
 | Human decision first | Do not start without Pam | B26 to B28, B31 to B35, **B42, B43, B45 and B47** (reputation design: decided in principle S44; Pam and Claude split it into branches before an agent starts), B50 (scheduler shutdown), B52, D67, D58, D59, D60, D62, D63, anything touching a key, a payout or the council |
 
 Anything not listed: ask.
@@ -160,8 +160,9 @@ Pam can move the agent down or up at any time.
 | B17 | Yes | |
 | B44 | Yes | Merged after review; 13 tests in the file, new test fails before the fix |
 | D57 | No | Code accepted and merged as is. Stub columns taken from code without asking first (disclosed; they matched); "Last updated" line not updated; second commit had no item id or `Co-authored-by` |
+| B51 | Yes (Claude's recommendation; Pam decides) | Reviewed S45: both apps installed and tested from a clean clone, logistics from its own lockfile as well; lockfile diff checked (no entry removed, two patch bumps). Optional nits: the tsc baselines depend on a built SDK (now written into the brief); a blank line in the archive entry |
 
-Clean patches in a row: 0 (D57 was not clean). Before D57 there were 7 in a row (B38 to B44), 4 of them at stage 2. **Pam's decision (S45):** Pollen stays at stage 2 despite the missed rules, with the added instructions above; if the column check is skipped again, it moves down. B51 is released. B39, D39 (`quote.service.ts` only, typed error classes mapped to 409/400) and D48 (`requestWithMeta()`) follow it. The next step up needs 5 clean patches in a row at stage 2, and CI.
+Clean patches in a row: 1 (B51, at stage 2). D57 was not clean and reset the count; before it there were 7 in a row (B38 to B44). **Pam's decision (S45):** Pollen stays at stage 2 despite the missed rules, with the added instructions above; if the column check is skipped again, it moves down. Next for Pollen: B39, D39 (`quote.service.ts` only, typed error classes mapped to 409/400) and D48 (`requestWithMeta()`). The next step up needs 5 clean patches in a row at stage 2, and CI.
 
 ## Open items for this brief
 
