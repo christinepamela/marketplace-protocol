@@ -1,13 +1,13 @@
 # Tech Debt: open items
 
-**Last updated:** 2026-12-01 (Session 45)
+**Last updated:** 2026-12-02 (Session 45)
 **Closed items:** `../archive/tech_debt_archive.md`  |  **Companion docs:** `operations.md`, `troubleshooting.md`
 
 ---
 
 ## How to use this doc
 
-This file holds only what is still open. Check it before starting work, and add an item the same turn something is deferred. Check the highest ID in use before numbering a new one (tails: **B52, D67, R28**).
+This file holds only what is still open. Check it before starting work, and add an item the same turn something is deferred. Check the highest ID in use before numbering a new one (tails: **B53, D67, R28**).
 
 When an item is fixed, copy its block to `../archive/tech_debt_archive.md` with `✅ Fixed S<N>` and remove it here.
 
@@ -54,8 +54,8 @@ B = broken but shipped. D = deferred or partial. R = roadmap, not v1.
 | B46 | `JwtPayload.did` is declared but no signing code sets it (`clientId` fixed S44) | Low |
 | B47 | Reputation starting scores and the 500 maximum disagree with the formula | Medium |
 | B50 | SIGTERM and SIGINT each run two handlers, and the entry point's exits the process before the graceful close finishes | Low-Medium |
-| B51 | Neither Next app (`rangkai-marketplace`, `logistics-marketplace`) has a test runner | Medium |
 | B52 | Bitcoin payment-status route writes escrow with no amount | High, before real funds |
+| B53 | The Next apps do not install reproducibly from a fresh clone (undeclared SDK dependency, unbuilt SDK dist, two lockfiles) | Medium |
 | D5 | No HS code on products | Medium-High |
 | D6 | Currency layer absent | Medium |
 | D7 | Provider rating field exists but isn't populated | Medium |
@@ -331,17 +331,17 @@ Interacts with B20: weight bounds are the one matcher filter with no graceful-de
 **Decided (Pam, S45):** `index.ts` owns the signal handlers and the ones in `server.ts` are removed. Shutdown waits for running scheduler jobs, the HTTP server and the WebSocket manager, with a 30 second limit. `scheduler.stop()` today only clears the timers and does not wait for a running job. Not on the agent's list.
 **Priority:** Low-Medium for now; **before real funds** it matters more, because the entry point's immediate exit can cut a scheduler job (a payout) in the middle of its run. Found S44 while checking that nothing relies on the heartbeat timer to keep the process alive (B49). Reported, not fixed.
 
-### B51. Neither Next app has a test runner
-**What:** `rangkai-marketplace` and `logistics-marketplace` have no jest config and no test files, so a frontend fix can only be checked by `tsc`, which does not see behaviour. Found by the S44 triage (`working/triage.md`): the frontend items it names (D28, D30, D34, D35, R22) sit in class B for that reason alone.
-**Where:** both app folders (`package.json`, a new `jest.config`, a setup file).
-**Fix:** Add jest with `next/jest` and `@testing-library/react` to each app, plus one smoke test per app that renders a real component, so the runner is proven to work. Wire each into that app's `npm test`. Do not change any app behaviour in the same branch. Report the new `tsc` and test baselines.
-**Priority:** Medium. It unlocks the frontend items for the agent with real evidence. Approved by Pam, S44; pre-approved for stage 2.
-
 ### B52. Bitcoin payment-status route writes the escrow row without an amount
 **What:** When `GET /bitcoin/payment-status/:orderId` finds a confirmed payment, it builds the escrow amount from `order.total_amount` and `order.total_currency`. `orders` has no such columns; it has `total` (jsonb). So the amount and currency are both empty. The route also ignores the errors from its order update and its escrow insert. The marketplace calls this route (`app/api/orders/[id]/bitcoin-status/route.ts`).
 **Where:** `src/api/routes/bitcoin.routes.ts` (line 175 and the two writes around it). Found S45: columns of `orders` confirmed by a read-only query; the columns of `escrows` were not checked and no bad row has been looked for.
 **Fix:** Mark the order paid and create the escrow the same way the webhooks and scheduler do (`markAsPaid`, `createEscrow`), and check errors. Money and escrow, so a human decision first. Related: D67.
 **Priority:** High, before real funds.
+
+### B53. The Next apps do not install reproducibly from a fresh clone
+**What:** Three related facts, found while adding the app test runners (B51, S45). (1) `logistics-marketplace/lib/sdk.ts` imports `@rangkai/sdk`, but that app's `package.json` does not declare it; the import resolves only when a repo-root install happens to have the workspace package above it. (2) `packages/sdk` has `main: dist/index.js`, `dist/` is gitignored, and nothing in an install builds it, so a fresh clone has no resolvable SDK until someone runs `npm run build` in `packages/sdk`. (3) `rangkai-marketplace` is a workspace member of the root and also has its own committed `package-lock.json`, so the root lock and the app lock are two sources of truth: with npm 10, a root `npm ci` and an `npm ci` run inside the app folder both read the root lock, and the app lock is used only when that folder is installed outside the repo. Adding jest to the app's `package.json` broke a root `npm ci` until the root lock was updated too, which is how (3) showed up.
+**Where:** `logistics-marketplace/package.json`, `packages/sdk/package.json`, root `package.json` (`workspaces`) and `package-lock.json`, `rangkai-marketplace/package-lock.json`.
+**Fix:** Pick one lock source for `rangkai-marketplace` (probably the root, since it is a workspace member) and remove the other; declare `@rangkai/sdk` in `logistics-marketplace`; make a fresh clone build the SDK (a root `postinstall`, or a documented first step). The lock source is Pam's decision.
+**Priority:** Medium. It is why the logistics smoke test mocks the SDK singleton, and it would break a standalone deploy of either app.
 
 ### D5. No HS code on products
 **What:** Required for international shipping.

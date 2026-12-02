@@ -47,7 +47,7 @@ Rangkai is an open protocol for cross-border small-business B2B trade: federated
 
 1. The fix is limited to the item. No unrelated cleanup.
 2. A unit test fails before and passes after, and it runs with `npm test`.
-3. `npx tsc --noEmit` shows no new errors. Baselines today (S45, after D57): 0 at the root and 14 in `rangkai-marketplace` (B23). `npm test` baseline today: 6 suites, 51 tests passed, none failing. Single test files now exit on their own (B49).
+3. `npx tsc --noEmit` shows no new errors. Baselines today (S45, after B51): 0 at the root; 14 in `rangkai-marketplace` (B23) and 8 in `logistics-marketplace` (pre-existing SDK type drift, recorded by B51). `npm test` baseline today: 6 suites, 51 tests passed, none failing. Each Next app also has its own runner now (B51): `cd <app> && npm test` is 1 suite, 1 test. Single test files now exit on their own (B49).
 4. You say what you could not check.
 5. The `tech_debt.md` entry is updated in the same branch: the item's block is moved to `docs/archive/tech_debt_archive.md` with `**Status:** ✅ Fixed S<number>.` and a one-line summary, the index row is removed, the "tails" line is correct. New problems you found become new items with the next free ID.
 6. You deliver a patch (`git format-patch`) and a report. Pam reads the patch. Say how it applies: Pam merges the branch from the worktree, and a multi-commit patch needs `git am`, not `git apply`. Test the patch in a throwaway clone before you say it applies.
