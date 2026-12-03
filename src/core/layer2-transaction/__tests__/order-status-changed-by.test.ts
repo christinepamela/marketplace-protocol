@@ -14,10 +14,11 @@
  * `order_status_log`.
  *
  * What the stub does NOT prove:
- * - It is an in-memory table, not PostgREST. The column list below is taken
- *   from the queries this service makes, not from `information_schema`; the
- *   real `orders` and `order_status_log` columns have not been confirmed by a
- *   read-only query. `changed_by` itself is not new: the insert at
+ * - It is an in-memory table, not PostgREST. The column lists live in
+ *   `../__fixtures__/fake-supabase.ts`; for `orders` and `order_status_log`
+ *   they are taken from the queries this service makes, not from
+ *   `information_schema`, so the real columns for those two tables are still
+ *   unconfirmed. `changed_by` itself is not new: the insert at
  *   `order.service.ts` already wrote it before this change.
  * - It does not prove the route passes the right DID. The route code is one
  *   line per call site and was read, not executed: `order.routes.ts` is
@@ -25,218 +26,17 @@
  *   database.
  */
 
-import { SupabaseClient } from '@supabase/supabase-js';
 import { OrderService } from '../order.service';
-import type { OrderStatus } from '../types';
-
-type Row = Record<string, any>;
-
-const NOT_FOUND = { data: null, error: { code: 'PGRST116', message: 'no rows' } };
-
-/**
- * The columns of each table this path touches, taken from the queries in
- * `order.service.ts` (`getOrderById`, `updateOrderInDb`, `logStatusChange`).
- * Anything not in this map is rejected, so a renamed column fails a test
- * instead of passing quietly.
- */
-const SCHEMA: Record<string, string[]> = {
-  orders: [
-    'id',
-    'order_number',
-    'buyer_did',
-    'vendor_did',
-    'client_id',
-    'type',
-    'items',
-    'subtotal',
-    'fees',
-    'total',
-    'shipping_address',
-    'shipping_method',
-    'shipping_cost',
-    'payment_method',
-    'payment_status',
-    'escrow_status',
-    'status',
-    'logistics_provider_id',
-    'tracking_number',
-    'estimated_delivery_date',
-    'actual_delivery_date',
-    'created_at',
-    'updated_at',
-    'paid_at',
-    'shipped_at',
-    'delivered_at',
-    'completed_at',
-    'buyer_notes',
-    'vendor_notes',
-    'internal_notes',
-    'logistics_quote_id',
-    'logistics_cost',
-    'own_logistics',
-  ],
-  order_status_log: [
-    'id',
-    'order_id',
-    'from_status',
-    'to_status',
-    'changed_by',
-    'reason',
-    'timestamp',
-    'metadata',
-  ],
-};
-
-/** Minimal in-memory stand-in for the Supabase query builder. */
-class FakeQuery implements PromiseLike<{ data: any; error: any }> {
-  private filters: Array<(row: Row) => boolean> = [];
-  private mode: 'select' | 'insert' | 'update' = 'select';
-  private payload: Row | null = null;
-  private wantSingle = false;
-
-  constructor(
-    private table: string,
-    private store: Row[],
-    private nextId: () => string
-  ) {}
-
-  private checkColumn(method: string, column: string): void {
-    const columns = SCHEMA[this.table];
-    if (!columns.includes(column)) {
-      throw new Error(
-        `stub: ${this.table} has no column "${column}" (${method}); ` +
-          `PostgREST would reject this query`
-      );
-    }
-  }
-
-  private checkPayload(payload: Row): void {
-    for (const key of Object.keys(payload)) {
-      this.checkColumn(this.mode, key);
-    }
-  }
-
-  select(): this {
-    return this;
-  }
-
-  insert(payload: Row): this {
-    this.mode = 'insert';
-    this.checkPayload(payload);
-    this.payload = payload;
-    return this;
-  }
-
-  update(payload: Row): this {
-    this.mode = 'update';
-    this.checkPayload(payload);
-    this.payload = payload;
-    return this;
-  }
-
-  eq(column: string, value: unknown): this {
-    this.checkColumn('eq', column);
-    this.filters.push(row => row[column] === value);
-    return this;
-  }
-
-  single(): this {
-    this.wantSingle = true;
-    return this;
-  }
-
-  private execute(): { data: any; error: any } {
-    if (this.mode === 'insert') {
-      const row = { id: this.nextId(), ...this.payload };
-      this.store.push(row);
-      return { data: this.wantSingle ? row : [row], error: null };
-    }
-
-    const rows = this.store.filter(row => this.filters.every(fn => fn(row)));
-
-    if (this.mode === 'update') {
-      rows.forEach(row => Object.assign(row, this.payload));
-      return { data: this.wantSingle ? rows[0] ?? null : rows, error: null };
-    }
-
-    if (this.wantSingle) {
-      return rows.length === 1 ? { data: rows[0], error: null } : NOT_FOUND;
-    }
-
-    return { data: rows, error: null };
-  }
-
-  then<TResult1 = { data: any; error: any }, TResult2 = never>(
-    onfulfilled?: ((value: { data: any; error: any }) => TResult1 | PromiseLike<TResult1>) | null,
-    onrejected?: ((reason: any) => TResult2 | PromiseLike<TResult2>) | null
-  ): Promise<TResult1 | TResult2> {
-    return Promise.resolve(this.execute()).then(onfulfilled, onrejected);
-  }
-}
-
-interface StubState {
-  orders: Row[];
-  order_status_log: Row[];
-}
-
-function createStubClient(state: StubState): SupabaseClient {
-  let counter = 0;
-  const client = {
-    from(table: string) {
-      const store = (state as unknown as Record<string, Row[]>)[table];
-      if (!store) throw new Error(`stub: unknown table "${table}"`);
-      return new FakeQuery(table, store, () => `${table}-${++counter}`);
-    },
-  };
-  return client as unknown as SupabaseClient;
-}
+import {
+  createStubClient,
+  makeState,
+  type Row,
+  type StubState,
+} from '../__fixtures__/fake-supabase';
 
 const BUYER = 'did:rangkai:buyer-1';
 const VENDOR = 'did:rangkai:vendor-1';
 const ORDER = 'order-1';
-
-function makeState(status: OrderStatus): StubState {
-  return {
-    orders: [
-      {
-        id: ORDER,
-        order_number: 'ORD-0001',
-        buyer_did: BUYER,
-        vendor_did: VENDOR,
-        client_id: 'rangkai-client',
-        type: 'wholesale',
-        items: [],
-        subtotal: { amount: 100, currency: 'USD' },
-        fees: {},
-        total: { amount: 100, currency: 'USD' },
-        shipping_address: { country: 'MY' },
-        shipping_method: 'standard',
-        shipping_cost: { amount: 0, currency: 'USD' },
-        payment_method: 'stripe',
-        payment_status: 'pending',
-        escrow_status: 'none',
-        status,
-        logistics_provider_id: null,
-        tracking_number: null,
-        estimated_delivery_date: null,
-        actual_delivery_date: null,
-        created_at: '2026-11-20T00:00:00.000Z',
-        updated_at: '2026-11-20T00:00:00.000Z',
-        paid_at: null,
-        shipped_at: null,
-        delivered_at: null,
-        completed_at: null,
-        buyer_notes: null,
-        vendor_notes: null,
-        internal_notes: null,
-        logistics_quote_id: null,
-        logistics_cost: null,
-        own_logistics: false,
-      },
-    ],
-    order_status_log: [],
-  };
-}
 
 function lastStatusChange(state: StubState): Row {
   expect(state.order_status_log).toHaveLength(1);

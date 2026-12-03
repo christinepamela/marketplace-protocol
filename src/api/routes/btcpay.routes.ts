@@ -9,7 +9,6 @@
 import { Router, Request, Response } from 'express';
 import { getBTCPayAdapter } from '../../infrastructure/payment/btcpay.adapter';
 import { OrderService } from '../../core/layer2-transaction/order.service';
-import { EscrowService } from '../../core/layer2-transaction/escrow.service';
 
 const router = Router();
 
@@ -44,7 +43,6 @@ router.post('/', async (req: Request, res: Response) => {
         }
 
         const orderService = new OrderService(req.supabase);
-        const escrowService = new EscrowService(req.supabase);
 
         const order = await orderService.getOrderById(orderId);
         if (!order) {
@@ -59,7 +57,6 @@ router.post('/', async (req: Request, res: Response) => {
 
         // D57: no person acted; the payment provider confirmed it.
         await orderService.markAsPaid(orderId, `btcpay_${event.invoiceId}`, 'system');
-        await escrowService.createEscrow(orderId, order.total);
 
         console.log(`[BTCPayWebhook] Order ${orderId} paid via BTCPay (${event.invoiceId})`);
         break;

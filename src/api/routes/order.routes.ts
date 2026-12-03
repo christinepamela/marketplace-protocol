@@ -9,7 +9,7 @@ import { OrderService } from '../../core/layer2-transaction/order.service';
 import { EscrowService } from '../../core/layer2-transaction/escrow.service';
 import { authenticate } from '../middleware/auth.middleware';
 import { validateBody } from '../middleware/validation.middleware';
-import { ApiError, ErrorCode } from '../core/errors';
+import { ApiError, ErrorCode, toPaymentApiError } from '../core/errors';
 import { emitOrderEvent } from '../websocket/events';
 import { PaymentService } from '../../core/layer2-transaction/payment-router.service';
 import type {
@@ -285,7 +285,6 @@ router.post(
       const { id } = req.params;
       const userDid = getUserDid(req);
       const orderService = new OrderService(req.supabase);
-      const escrowService = new EscrowService(req.supabase);
 
       const order = await orderService.getOrderById(id);
 
@@ -309,8 +308,12 @@ router.post(
         );
       }
 
-      // Mark as paid
-      await orderService.markAsPaid(id, 'payment_' + Date.now(), userDid);
+      // D71: mark as paid and create the escrow in one database transaction.
+      const payment = await orderService.markAsPaid(
+        id,
+        'payment_' + Date.now(),
+        userDid
+      );
 
       const updatedOrder = await orderService.getOrderById(id);
       emitOrderEvent('order.paid', 
@@ -323,23 +326,17 @@ router.post(
         total: updatedOrder!.total,
       } as any);
 
-      // Create escrow
-      const escrow = await escrowService.createEscrow(
-        id,
-        order.total
-      );
-
       res.json({
         success: true,
         message: 'Payment confirmed, funds held in escrow',
         data: {
           orderId: id,
-          escrowId: escrow.id,
+          escrowId: payment.escrow_id,
           status: 'paid'
         }
       });
     } catch (error) {
-      next(error);
+      next(toPaymentApiError(error));
     }
   }
 );

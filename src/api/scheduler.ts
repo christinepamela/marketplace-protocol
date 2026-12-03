@@ -96,18 +96,12 @@ export class PaymentScheduler {
             // Payment confirmed — mark order as paid
             const orderService = new OrderService(this.opts.supabase);
             // D57: no person acted; on-chain payment confirmed by this job.
+            // D71: markAsPaid creates the escrow in the same transaction.
             await orderService.markAsPaid(
               record.order_id,
               status.txid || `btc_${Date.now()}`,
               'system'
             );
-
-            // Create escrow
-            const escrowService = new EscrowService(this.opts.supabase);
-            const order = await orderService.getOrderById(record.order_id);
-            if (order) {
-              await escrowService.createEscrow(record.order_id, order.total);
-            }
 
             console.log(
               `[Scheduler] Bitcoin payment confirmed for order ${record.order_id} ` +

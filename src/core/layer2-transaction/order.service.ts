@@ -17,9 +17,43 @@ import type {
 } from './types';
 
 // Import constants separately
-import { DEFAULT_FEE_CONFIG } from './types';
+import { DEFAULT_ESCROW_RULES, DEFAULT_FEE_CONFIG } from './types';
 import { isValidTransition, canCancelOrder } from './types';
 import type { Price } from '../layer1-catalog/types';
+
+/**
+ * D71: `mark_order_paid_with_escrow` raises SQLSTATEs so the caller can tell
+ * its failures apart; the Supabase client returns that code as `error.code`.
+ */
+export type PaymentFunctionErrorCode = 'RK400' | 'RK404' | 'RK409';
+
+const PAYMENT_FUNCTION_MEANING: Record<PaymentFunctionErrorCode, string> = {
+  RK400: 'the order has no valid total, so no escrow was created',
+  RK404: 'the order does not exist',
+  RK409: 'the order cannot be marked paid in its current state'
+};
+
+/** What `mark_order_paid_with_escrow` returns. */
+export interface MarkOrderPaidResult {
+  result: 'paid' | 'already_done';
+  order_id: string;
+  escrow_id: string;
+}
+
+/**
+ * Thrown when `mark_order_paid_with_escrow` refuses the request. `code` is the
+ * function's SQLSTATE, so an API route can answer RK404 as a 404 and RK409 as
+ * a bad request instead of a generic server error.
+ */
+export class OrderPaymentError extends Error {
+  readonly code: PaymentFunctionErrorCode;
+
+  constructor(code: PaymentFunctionErrorCode, message: string) {
+    super(message);
+    this.name = 'OrderPaymentError';
+    this.code = code;
+  }
+}
 
 export class OrderService {
   private dbClient: any;
@@ -219,29 +253,58 @@ export class OrderService {
   }
 
   /**
-   * Mark order as paid
+   * Mark an order paid and create its escrow (D71, B52).
+   *
+   * Both writes happen inside one database function, so an order can never be
+   * `paid` without its escrow, and the escrow amount is read from the order's
+   * own `total` rather than from the caller (the B52 empty-escrow bug). A
+   * repeat call for an order that is already paid and has its escrow returns
+   * `already_done` and changes nothing, so a webhook retry and the scheduler
+   * can race safely.
    */
   async markAsPaid(
     orderId: string,
     paymentId: string,
     changedBy: string
-  ): Promise<void> {
-  // Get the order
-  const order = await this.getOrderById(orderId);
-  if (!order) throw new Error('Order not found');
-  
-  // Update status
-  await this.updateStatus({
-    orderId,
-    newStatus: 'paid',
-    changedBy,
-    reason: 'Payment confirmed',
-    metadata: { paymentId }
-  });
-  
-  // Create escrow (we need to import EscrowService)
-  // For now, this will be handled by the calling code
-}
+  ): Promise<MarkOrderPaidResult> {
+    const escrowRules = DEFAULT_ESCROW_RULES;
+    const releaseAt = new Date();
+    releaseAt.setDate(releaseAt.getDate() + escrowRules.holdDuration);
+
+    const { data, error } = await this.dbClient.rpc(
+      'mark_order_paid_with_escrow',
+      {
+        p_order_id: orderId,
+        p_payment_id: paymentId,
+        p_changed_by: changedBy,
+        p_escrow_rules: escrowRules,
+        p_release_at: releaseAt.toISOString()
+      }
+    );
+
+    if (error) {
+      // Never swallow it: the function's codes are the only way to tell a
+      // missing order from a bad total from a wrong state.
+      const code = String(error.code || '');
+      if (code === 'RK400' || code === 'RK404' || code === 'RK409') {
+        throw new OrderPaymentError(
+          code,
+          `${PAYMENT_FUNCTION_MEANING[code]}: ${error.message}`
+        );
+      }
+      throw new Error(
+        `mark_order_paid_with_escrow failed${code ? ` (${code})` : ''}: ${error.message}`
+      );
+    }
+
+    if (!data || (data.result !== 'paid' && data.result !== 'already_done')) {
+      throw new Error(
+        `mark_order_paid_with_escrow returned an unexpected result: ${JSON.stringify(data)}`
+      );
+    }
+
+    return data as MarkOrderPaidResult;
+  }
 
   /**
    * Confirm order (vendor accepts)

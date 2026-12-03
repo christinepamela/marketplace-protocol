@@ -1,0 +1,389 @@
+/**
+ * In-memory stand-in for the Supabase client used by the order-service tests.
+ *
+ * It lives outside `__tests__` because jest treats every file under
+ * `__tests__` as a suite. Two suites share it (order status history, and
+ * mark-as-paid); a second copy would drift.
+ *
+ * Where the column lists come from:
+ * - `escrows`: Pam's read-only list of the real columns, recorded in B52
+ *   (`tech_debt.md`): id, order_id, amount, status, rules, held_at,
+ *   release_scheduled_at, released_at, refunded_at, dispute_id. The INSERT and
+ *   the unique index `escrows_order_id_key` are taken from
+ *   `supabase/migrations/0001_mark_order_paid_with_escrow.sql`, the function
+ *   Pam ran and tested on the real database (S45).
+ * - `orders` and `order_status_log`: the columns the service's own queries
+ *   use. These have NOT been read back from `information_schema`; the D57 note
+ *   in `tech_debt.md` says so, and this stub does not claim more than that.
+ *
+ * Anything not listed is rejected, so a renamed or invented column fails a
+ * test instead of passing quietly.
+ */
+
+import type { SupabaseClient } from '@supabase/supabase-js';
+import type { OrderStatus } from '../types';
+
+export type Row = Record<string, any>;
+
+const NOT_FOUND = { data: null, error: { code: 'PGRST116', message: 'no rows' } };
+
+export const SCHEMA: Record<string, string[]> = {
+  orders: [
+    'id',
+    'order_number',
+    'buyer_did',
+    'vendor_did',
+    'client_id',
+    'type',
+    'items',
+    'subtotal',
+    'fees',
+    'total',
+    'shipping_address',
+    'shipping_method',
+    'shipping_cost',
+    'payment_method',
+    'payment_status',
+    'escrow_status',
+    'status',
+    'logistics_provider_id',
+    'tracking_number',
+    'estimated_delivery_date',
+    'actual_delivery_date',
+    'created_at',
+    'updated_at',
+    'paid_at',
+    'shipped_at',
+    'delivered_at',
+    'completed_at',
+    'buyer_notes',
+    'vendor_notes',
+    'internal_notes',
+    'logistics_quote_id',
+    'logistics_cost',
+    'own_logistics',
+  ],
+  order_status_log: [
+    'id',
+    'order_id',
+    'from_status',
+    'to_status',
+    'changed_by',
+    'reason',
+    'timestamp',
+    'metadata',
+  ],
+  escrows: [
+    'id',
+    'order_id',
+    'amount',
+    'status',
+    'rules',
+    'held_at',
+    'release_scheduled_at',
+    'released_at',
+    'refunded_at',
+    'dispute_id',
+  ],
+};
+
+function assertColumns(table: string, row: Row): void {
+  const columns = SCHEMA[table];
+  for (const key of Object.keys(row)) {
+    if (!columns.includes(key)) {
+      throw new Error(
+        `stub: ${table} has no column "${key}"; PostgREST would reject this write`
+      );
+    }
+  }
+}
+
+/** Minimal in-memory stand-in for the Supabase query builder. */
+export class FakeQuery implements PromiseLike<{ data: any; error: any }> {
+  private filters: Array<(row: Row) => boolean> = [];
+  private mode: 'select' | 'insert' | 'update' = 'select';
+  private payload: Row | null = null;
+  private wantSingle = false;
+
+  constructor(
+    private table: string,
+    private store: Row[],
+    private nextId: () => string
+  ) {}
+
+  private checkColumn(method: string, column: string): void {
+    const columns = SCHEMA[this.table];
+    if (!columns.includes(column)) {
+      throw new Error(
+        `stub: ${this.table} has no column "${column}" (${method}); ` +
+          `PostgREST would reject this query`
+      );
+    }
+  }
+
+  private checkPayload(payload: Row): void {
+    assertColumns(this.table, payload);
+  }
+
+  select(): this {
+    return this;
+  }
+
+  insert(payload: Row): this {
+    this.mode = 'insert';
+    this.checkPayload(payload);
+    this.payload = payload;
+    return this;
+  }
+
+  update(payload: Row): this {
+    this.mode = 'update';
+    this.checkPayload(payload);
+    this.payload = payload;
+    return this;
+  }
+
+  eq(column: string, value: unknown): this {
+    this.checkColumn('eq', column);
+    this.filters.push(row => row[column] === value);
+    return this;
+  }
+
+  single(): this {
+    this.wantSingle = true;
+    return this;
+  }
+
+  private execute(): { data: any; error: any } {
+    if (this.mode === 'insert') {
+      const row = { id: this.nextId(), ...this.payload };
+      this.store.push(row);
+      return { data: this.wantSingle ? row : [row], error: null };
+    }
+
+    const rows = this.store.filter(row => this.filters.every(fn => fn(row)));
+
+    if (this.mode === 'update') {
+      rows.forEach(row => Object.assign(row, this.payload));
+      return { data: this.wantSingle ? rows[0] ?? null : rows, error: null };
+    }
+
+    if (this.wantSingle) {
+      return rows.length === 1 ? { data: rows[0], error: null } : NOT_FOUND;
+    }
+
+    return { data: rows, error: null };
+  }
+
+  then<TResult1 = { data: any; error: any }, TResult2 = never>(
+    onfulfilled?: ((value: { data: any; error: any }) => TResult1 | PromiseLike<TResult1>) | null,
+    onrejected?: ((reason: any) => TResult2 | PromiseLike<TResult2>) | null
+  ): Promise<TResult1 | TResult2> {
+    return Promise.resolve(this.execute()).then(onfulfilled, onrejected);
+  }
+}
+
+export interface StubState {
+  orders: Row[];
+  order_status_log: Row[];
+  escrows: Row[];
+}
+
+export interface StubOptions {
+  /**
+   * Make `rpc` fail and change nothing, the way a database error aborts the
+   * function's whole transaction. Used to prove the service does not swallow
+   * an error it does not recognise.
+   */
+  rpcError?: { code: string; message: string };
+}
+
+/**
+ * The function's body, transcribed from
+ * `supabase/migrations/0001_mark_order_paid_with_escrow.sql`: refuse a
+ * non-payment_pending order, return "already done" for a paid order that has
+ * its escrow, read the amount from the order's own total (B52), enforce the
+ * unique index on `escrows.order_id`, and write the order, its history row and
+ * its escrow as one unit.
+ *
+ * The real function locks the order row. This stub is synchronous, so the lock
+ * is the body itself; it can model one caller at a time, not real concurrency.
+ */
+function markOrderPaidWithEscrow(
+  state: StubState,
+  args: Row,
+  nextId: () => string
+): { data: any; error: any } {
+  const orderId = args.p_order_id;
+  const paymentId = args.p_payment_id;
+  const changedBy = args.p_changed_by;
+
+  if (changedBy === null || changedBy === undefined || String(changedBy).trim() === '') {
+    return { data: null, error: { code: 'RK400', message: 'changed_by is required' } };
+  }
+  if (args.p_escrow_rules === null || args.p_escrow_rules === undefined) {
+    return { data: null, error: { code: 'RK400', message: 'escrow rules are required' } };
+  }
+
+  const order = state.orders.find(row => row.id === orderId);
+  if (!order) {
+    return {
+      data: null,
+      error: { code: 'RK404', message: `order ${orderId} not found` }
+    };
+  }
+
+  const existingEscrow = state.escrows.find(row => row.order_id === orderId);
+
+  if (order.status === 'paid' && existingEscrow) {
+    return {
+      data: { result: 'already_done', order_id: orderId, escrow_id: existingEscrow.id },
+      error: null
+    };
+  }
+
+  if (order.status !== 'payment_pending') {
+    return {
+      data: null,
+      error: {
+        code: 'RK409',
+        message: `order ${orderId} cannot be marked paid from status ${order.status}`
+      }
+    };
+  }
+
+  const total = order.total;
+  if (
+    !total ||
+    typeof total.amount !== 'number' ||
+    !total.currency
+  ) {
+    return {
+      data: null,
+      error: { code: 'RK400', message: `order ${orderId} has no valid total` }
+    };
+  }
+
+  // The unique index `escrows_order_id_key` makes a second row impossible. For
+  // a payment_pending order with an escrow already, the function raises and
+  // the whole transaction rolls back.
+  if (existingEscrow) {
+    return {
+      data: null,
+      error: {
+        code: 'RK409',
+        message: `order ${orderId} is payment_pending but already has an escrow`
+      }
+    };
+  }
+
+  // From here the writes happen together, as they do in one transaction.
+  const orderUpdate = {
+    status: 'paid',
+    payment_status: 'completed',
+    escrow_status: 'held',
+    paid_at: new Date().toISOString()
+  };
+  assertColumns('orders', orderUpdate);
+  Object.assign(order, orderUpdate);
+
+  const historyRow = {
+    id: nextId(),
+    order_id: orderId,
+    from_status: 'payment_pending',
+    to_status: 'paid',
+    changed_by: changedBy,
+    reason: 'Payment confirmed',
+    timestamp: new Date().toISOString(),
+    metadata: { paymentId }
+  };
+  assertColumns('order_status_log', historyRow);
+  state.order_status_log.push(historyRow);
+
+  const escrowRow = {
+    id: nextId(),
+    order_id: orderId,
+    amount: total,
+    status: 'held',
+    rules: args.p_escrow_rules,
+    held_at: new Date().toISOString(),
+    release_scheduled_at: args.p_release_at
+  };
+  assertColumns('escrows', escrowRow);
+  state.escrows.push(escrowRow);
+
+  return { data: { result: 'paid', order_id: orderId, escrow_id: escrowRow.id }, error: null };
+}
+
+export function createStubClient(
+  state: StubState,
+  options: StubOptions = {}
+): SupabaseClient {
+  let counter = 0;
+  const client = {
+    from(table: string) {
+      const store = (state as unknown as Record<string, Row[]>)[table];
+      if (!store) throw new Error(`stub: unknown table "${table}"`);
+      return new FakeQuery(table, store, () => `${table}-${++counter}`);
+    },
+    async rpc(name: string, args: Row) {
+      if (name !== 'mark_order_paid_with_escrow') {
+        throw new Error(`stub: unknown rpc "${name}"`);
+      }
+      if (options.rpcError) {
+        return { data: null, error: options.rpcError };
+      }
+      return markOrderPaidWithEscrow(state, args, () => `escrow-${++counter}`);
+    },
+  };
+  return client as unknown as SupabaseClient;
+}
+
+export const STUB_BUYER = 'did:rangkai:buyer-1';
+export const STUB_VENDOR = 'did:rangkai:vendor-1';
+export const STUB_ORDER = 'order-1';
+
+export function makeState(status: OrderStatus, overrides: Row = {}): StubState {
+  return {
+    orders: [
+      {
+        id: STUB_ORDER,
+        order_number: 'ORD-0001',
+        buyer_did: STUB_BUYER,
+        vendor_did: STUB_VENDOR,
+        client_id: 'rangkai-client',
+        type: 'wholesale',
+        items: [],
+        subtotal: { amount: 100, currency: 'USD' },
+        fees: {},
+        total: { amount: 100, currency: 'USD' },
+        shipping_address: { country: 'MY' },
+        shipping_method: 'standard',
+        shipping_cost: { amount: 0, currency: 'USD' },
+        payment_method: 'stripe',
+        payment_status: 'pending',
+        escrow_status: 'none',
+        status,
+        logistics_provider_id: null,
+        tracking_number: null,
+        estimated_delivery_date: null,
+        actual_delivery_date: null,
+        created_at: '2026-11-20T00:00:00.000Z',
+        updated_at: '2026-11-20T00:00:00.000Z',
+        paid_at: null,
+        shipped_at: null,
+        delivered_at: null,
+        completed_at: null,
+        buyer_notes: null,
+        vendor_notes: null,
+        internal_notes: null,
+        logistics_quote_id: null,
+        logistics_cost: null,
+        own_logistics: false,
+        ...overrides,
+      },
+    ],
+    order_status_log: [],
+    escrows: [],
+  };
+}

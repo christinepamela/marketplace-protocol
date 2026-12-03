@@ -6,6 +6,8 @@
  * Provides consistent error codes across all API endpoints
  */
 
+import { OrderPaymentError } from '../../core/layer2-transaction/order.service';
+
 // Standard error codes
 export enum ErrorCode {
   // Authentication & Authorization
@@ -218,4 +220,22 @@ export function toApiError(error: unknown): ApiError {
   }
   
   return new InternalError('An unknown error occurred');
+}
+
+/**
+ * D71: map the payment function's SQLSTATEs, thrown by the order service as
+ * `OrderPaymentError`, onto the API's status codes. Everything else goes
+ * through `toApiError` unchanged.
+ */
+export function toPaymentApiError(error: unknown): ApiError {
+  if (error instanceof OrderPaymentError) {
+    if (error.code === 'RK404') {
+      return new ApiError(ErrorCode.ORDER_NOT_FOUND, error.message);
+    }
+    if (error.code === 'RK409') {
+      return new ApiError(ErrorCode.INVALID_ORDER_STATUS, error.message);
+    }
+    return new ApiError(ErrorCode.VALIDATION_ERROR, error.message);
+  }
+  return toApiError(error);
 }

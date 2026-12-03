@@ -130,10 +130,6 @@ async function testLayer2() {
   // Test 5: Mark order as paid (creates escrow)
   console.log('\n--- Test 5: Mark Order as Paid ---');
   await orderService.markAsPaid(createResponse.orderId, payment.id, testBuyerDid);
-  const escrowCreated = await escrowService.createEscrow(
-  createResponse.orderId,
-  order!.total
-);
   const paidOrder = await orderService.getOrderById(createResponse.orderId);
   console.log('✅ Order marked as paid');
   console.log('   Status:', paidOrder?.status);

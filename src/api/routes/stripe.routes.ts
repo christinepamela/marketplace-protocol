@@ -65,7 +65,6 @@ router.post(
           }
 
           const orderService = new OrderService(req.supabase);
-          const escrowService = new EscrowService(req.supabase);
 
           // Check order isn't already paid (idempotency)
           const order = await orderService.getOrderById(orderId);
@@ -82,9 +81,6 @@ router.post(
           // Mark order as paid. D57: no person acted; Stripe confirmed it.
           await orderService.markAsPaid(orderId, intent.id, 'system');
 
-          // Create escrow
-          await escrowService.createEscrow(orderId, order.total);
-
           console.log(`[StripeWebhook] Order ${orderId} marked as paid via Stripe (${intent.id})`);
           break;
         }
@@ -99,7 +95,6 @@ router.post(
           }
 
           const orderService = new OrderService(req.supabase);
-          const escrowService = new EscrowService(req.supabase);
 
           const order = await orderService.getOrderById(orderId);
           if (!order) {
@@ -114,7 +109,6 @@ router.post(
 
           // D57: no person acted; Stripe confirmed it.
           await orderService.markAsPaid(orderId, session.payment_intent || session.id, 'system');
-          await escrowService.createEscrow(orderId, order.total);
 
           console.log(`[StripeWebhook] Order ${orderId} marked as paid via Stripe Checkout (${session.id})`);
           break;
