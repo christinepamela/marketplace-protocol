@@ -6,7 +6,8 @@
 import { Router } from 'express';
 import { authenticate } from '../middleware/auth.middleware';
 import { BitcoinService } from '../../core/layer2-transaction/bitcoin.service';
-import { ApiError, ErrorCode } from '../core/errors';
+import { OrderService } from '../../core/layer2-transaction/order.service';
+import { ApiError, ErrorCode, toPaymentApiError } from '../core/errors';
 import type { Price } from '../../core/layer1-catalog/types';
 
 const router = Router();
@@ -155,29 +156,17 @@ router.get(
         });
       }
 
-      // If payment confirmed and order not yet marked as paid, update it
+      // If payment confirmed and the order is still awaiting payment, mark it
+      // paid and create its escrow. D71/B52: one call into the database
+      // function, which reads the amount from the order's own total. The guard
+      // stays here so a later poll does not even call the function.
       if (status.confirmed && order.status === 'payment_pending') {
-        await req.supabase
-          .from('orders')
-          .update({
-            status: 'paid',
-            payment_status: 'completed',
-            paid_at: new Date().toISOString()
-          })
-          .eq('id', orderId);
-
-        // Create escrow record
-        await req.supabase
-          .from('escrows')
-          .insert({
-            id: crypto.randomUUID(),
-            order_id: orderId,
-            amount: { amount: order.total_amount, currency: order.total_currency },
-            status: 'held',
-            rules: { holdDuration: 7, autoReleaseIfNoDispute: true },
-            held_at: new Date().toISOString(),
-            release_scheduled_at: new Date(Date.now() + 7 * 24 * 3600 * 1000).toISOString()
-          });
+        const orderService = new OrderService(req.supabase);
+        await orderService.markAsPaid(
+          orderId,
+          status.txid || `btc_${Date.now()}`,
+          'system:bitcoin-route'
+        );
       }
 
       res.json({
@@ -191,7 +180,7 @@ router.get(
       });
 
     } catch (error) {
-      next(error);
+      next(toPaymentApiError(error));
     }
   }
 );
