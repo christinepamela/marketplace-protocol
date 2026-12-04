@@ -7,6 +7,7 @@
  */
 
 import { OrderPaymentError } from '../../core/layer2-transaction/order.service';
+import { ShipmentForbiddenError } from '../../core/layer3-logistics/tracking.service';
 
 // Standard error codes
 export enum ErrorCode {
@@ -238,4 +239,16 @@ export function toPaymentApiError(error: unknown): ApiError {
     return new ApiError(ErrorCode.VALIDATION_ERROR, error.message);
   }
   return toApiError(error);
+}
+
+/**
+ * B56: the shipment service refuses a caller who is not the shipment's own
+ * KYC provider (or, for a cancel, not a party to the order). That is a 403,
+ * not a 500. Everything else goes through `toApiError` unchanged.
+ */
+export function toShipmentApiError(error: unknown): unknown {
+  if (error instanceof ShipmentForbiddenError) {
+    return new ApiError(ErrorCode.FORBIDDEN, error.message);
+  }
+  return error;
 }

@@ -16,10 +16,15 @@
  * What this proves: which order transitions are attempted, what is logged, and
  * that the order is untouched when the state machine refuses. What it does not
  * prove: the real tables (`orders`, `order_status_log`, `shipments`,
- * `tracking_events` columns were read back from the live database in S45 and
- * are mirrored in `../__fixtures__/fake-supabase.ts`), the real Supabase
- * driver, the routes that call this service, and concurrency between a scan
- * and a vendor's own status change.
+ * `tracking_events` and `logistics_providers` columns were read back from the
+ * live database in S45 and are mirrored in
+ * `../__fixtures__/fake-supabase.ts`), the real Supabase driver, the routes
+ * that call this service, and concurrency between a scan and a vendor's own
+ * status change.
+ *
+ * B56 changed the call: `updateStatus` now takes the caller. The scan here is
+ * the shipment provider's own KYC identity, which is the only caller the route
+ * lets through.
  */
 
 import { ShipmentService } from '../tracking.service';
@@ -29,6 +34,7 @@ import {
   makeState,
   STUB_ORDER as ORDER,
   STUB_SHIPMENT as SHIPMENT,
+  STUB_PROVIDER_DID,
   type Row,
 } from '../../layer2-transaction/__fixtures__/fake-supabase';
 
@@ -37,12 +43,15 @@ const ACTOR = 'system:tracking';
 /** The scan a carrier's webhook delivers: shipment goes to `delivered`. */
 function scanDelivered(state: ReturnType<typeof makeState>) {
   const service = new ShipmentService(createStubClient(state));
-  return service.updateStatus({
-    shipment_id: SHIPMENT,
-    status: 'delivered',
-    location: 'Kuala Lumpur',
-    notes: 'POD scan',
-  });
+  return service.updateStatus(
+    {
+      shipment_id: SHIPMENT,
+      status: 'delivered',
+      location: 'Kuala Lumpur',
+      notes: 'POD scan',
+    },
+    { did: STUB_PROVIDER_DID, identityType: 'kyc' }
+  );
 }
 
 function transitions(state: ReturnType<typeof makeState>): string[][] {

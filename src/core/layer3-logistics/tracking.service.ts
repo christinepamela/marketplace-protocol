@@ -10,10 +10,23 @@ import {
   CreateShipmentInput,
   UpdateShipmentStatusInput,
   ShipmentTrackingInfo,
+  ShipmentActor,
 } from './types';
 import { OrderService } from '../layer2-transaction/order.service';
 import { VALID_STATE_TRANSITIONS } from '../layer2-transaction/types';
 import type { OrderStatus } from '../layer2-transaction/types';
+
+/**
+ * The caller may not do this to this shipment (B56). The logistics routes
+ * map it to 403; the check itself lives in the service so no other caller
+ * can skip it.
+ */
+export class ShipmentForbiddenError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'ShipmentForbiddenError';
+  }
+}
 
 export class ShipmentService {
   constructor(private supabase: SupabaseClient) {}
@@ -86,7 +99,10 @@ export class ShipmentService {
    * Update shipment status
    * Automatically creates tracking event and handles special states
    */
-  async updateStatus(input: UpdateShipmentStatusInput): Promise<Shipment> {
+  async updateStatus(
+    input: UpdateShipmentStatusInput,
+    actor: ShipmentActor
+  ): Promise<Shipment> {
     // Get current shipment
     const { data: currentShipment, error: getError } = await this.supabase
       .from('shipments')
@@ -97,6 +113,9 @@ export class ShipmentService {
     if (getError || !currentShipment) {
       throw new Error('Shipment not found');
     }
+
+    // B56: check the caller before anything is written, not after.
+    await this.assertProviderMayUpdate(currentShipment, actor);
 
     // Validate status transition (optional: add state machine logic)
     if (currentShipment.status === 'delivered') {
@@ -306,8 +325,15 @@ export class ShipmentService {
    * Cancel a shipment
    * Can only cancel if not yet delivered
    */
-  async cancelShipment(shipmentId: string, reason?: string): Promise<Shipment> {
+  async cancelShipment(
+    shipmentId: string,
+    actor: ShipmentActor,
+    reason?: string
+  ): Promise<Shipment> {
     const shipment = await this.getShipment(shipmentId);
+
+    // B56: buyer, vendor or this shipment's provider only.
+    await this.assertPartyMayCancel(shipment, actor);
 
     if (shipment.status === 'delivered') {
       throw new Error('Cannot cancel delivered shipment');
@@ -338,6 +364,105 @@ export class ShipmentService {
     );
 
     return data;
+  }
+
+  /**
+   * Private: B56 authorization for a status change.
+   *
+   * `PUT /shipments/:id/status` is documented "provider only" but used to
+   * check nothing beyond `requireAuth`, so any logged-in account could
+   * deliver a shipment and, since D68, move the order (starting the buyer's
+   * dispute window). The provider's DID is what `shipments.provider_id`
+   * points at; the identity must be KYC because the portal needs addresses
+   * and insurance details (Pam, 4 Dec 2026).
+   */
+  private async assertProviderMayUpdate(
+    shipment: Shipment,
+    actor: ShipmentActor
+  ): Promise<void> {
+    const providerDid = await this.getShipmentProviderDid(shipment);
+
+    if (!providerDid || providerDid !== actor.did) {
+      throw new ShipmentForbiddenError(
+        "Only the shipment's own logistics provider can update its status"
+      );
+    }
+
+    if (actor.identityType !== 'kyc') {
+      throw new ShipmentForbiddenError(
+        'Logistics providers must use a KYC identity to update a shipment'
+      );
+    }
+  }
+
+  /**
+   * Private: B56 authorization for cancelling.
+   *
+   * `POST /shipments/:id/cancel` is documented "buyer, vendor, or provider".
+   * A shipment with no provider and no order matches nobody.
+   */
+  private async assertPartyMayCancel(
+    shipment: Shipment,
+    actor: ShipmentActor
+  ): Promise<void> {
+    const providerDid = await this.getShipmentProviderDid(shipment);
+    if (providerDid && providerDid === actor.did) {
+      return;
+    }
+
+    if (shipment.order_id) {
+      const { data: order, error } = await this.supabase
+        .from('orders')
+        .select('buyer_did, vendor_did')
+        .eq('id', shipment.order_id)
+        .single();
+
+      if (error) {
+        // PGRST116 is "no row": there is no order to speak for.
+        if (error.code !== 'PGRST116') {
+          throw new Error(`Failed to load order: ${error.message}`);
+        }
+      } else if (
+        order &&
+        (order.buyer_did === actor.did || order.vendor_did === actor.did)
+      ) {
+        return;
+      }
+    }
+
+    throw new ShipmentForbiddenError(
+      "Only the order's buyer, its vendor or the shipment's provider can cancel this shipment"
+    );
+  }
+
+  /**
+   * Private: the DID behind `shipments.provider_id`, or null.
+   *
+   * `provider_id` is nullable although Layer 3's `Shipment` says string, so
+   * a shipment with no provider matches nobody (B56).
+   */
+  private async getShipmentProviderDid(
+    shipment: Shipment
+  ): Promise<string | null> {
+    if (!shipment.provider_id) {
+      return null;
+    }
+
+    const { data: provider, error } = await this.supabase
+      .from('logistics_providers')
+      .select('identity_did')
+      .eq('id', shipment.provider_id)
+      .single();
+
+    if (error) {
+      // PGRST116 is "no row", not a database failure.
+      if (error.code === 'PGRST116') {
+        return null;
+      }
+      throw new Error(`Failed to load logistics provider: ${error.message}`);
+    }
+
+    return provider?.identity_did ?? null;
   }
 
   /**

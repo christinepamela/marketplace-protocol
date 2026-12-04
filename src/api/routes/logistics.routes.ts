@@ -10,7 +10,12 @@ import { QuoteService } from '../../core/layer3-logistics/quote.service';
 import { ShipmentService } from '../../core/layer3-logistics/tracking.service';
 import { authenticate, optionalAuth } from '../middleware/auth.middleware';
 import { validateBody, validateQuery } from '../middleware/validation.middleware';
-import { ApiError, ErrorCode, NotFoundError } from '../core/errors';
+import {
+  ApiError,
+  ErrorCode,
+  NotFoundError,
+  toShipmentApiError,
+} from '../core/errors';
 import type {
   ShippingMethod,
   CreateProviderInput,
@@ -1310,7 +1315,10 @@ router.put(
         ...req.body
       };
 
-      const shipment = await shipmentService.updateStatus(updateData);
+      const shipment = await shipmentService.updateStatus(updateData, {
+        did: getUserDid(req),
+        identityType: req.user?.type,
+      });
 
       res.json({
         success: true,
@@ -1318,7 +1326,7 @@ router.put(
         data: shipment
       });
     } catch (error) {
-      next(error);
+      next(toShipmentApiError(error));
     }
   }
 );
@@ -1364,7 +1372,11 @@ router.post(
       const { reason } = req.body;
       const shipmentService = new ShipmentService(req.supabase);
 
-      const shipment = await shipmentService.cancelShipment(id, reason);
+      const shipment = await shipmentService.cancelShipment(
+        id,
+        { did: getUserDid(req) },
+        reason
+      );
 
       res.json({
         success: true,
@@ -1372,7 +1384,7 @@ router.post(
         data: shipment
       });
     } catch (error) {
-      next(error);
+      next(toShipmentApiError(error));
     }
   }
 );

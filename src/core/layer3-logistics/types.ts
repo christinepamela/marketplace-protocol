@@ -147,6 +147,23 @@ export interface UpdateShipmentStatusInput {
 }
 
 // ============================================================================
+// ACTOR (B56)
+// ============================================================================
+
+export type ShipmentActorIdentityType = 'kyc' | 'nostr' | 'anonymous';
+
+/**
+ * Who is making the call. `identityType` is the `type` carried by the
+ * caller's signed access token; only `kyc` may drive a shipment's status
+ * (B56, Pam's decision of 4 Dec 2026). Cancelling a shipment does not
+ * require it.
+ */
+export interface ShipmentActor {
+  did: string;
+  identityType?: ShipmentActorIdentityType;
+}
+
+// ============================================================================
 // TRACKING EVENT
 // ============================================================================
 export interface TrackingEvent {

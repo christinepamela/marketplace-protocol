@@ -332,22 +332,28 @@ async function testLayer3() {
 
   // Test 16: Update shipment status - picked up
   console.log('\n--- Test 16: Update Status - Picked Up ---');
-  await trackingService.updateStatus({
-    shipment_id: shipment.id,
-    status: 'picked_up',
-    location: 'Origin Hub - Kuala Lumpur',
-    notes: 'Package collected from sender'
-  });
+  await trackingService.updateStatus(
+    {
+      shipment_id: shipment.id,
+      status: 'picked_up',
+      location: 'Origin Hub - Kuala Lumpur',
+      notes: 'Package collected from sender'
+    },
+    { did: testProviderDid, identityType: 'kyc' }
+  );
   console.log('✅ Status updated to: picked_up');
 
   // Test 17: Update shipment status - in transit
   console.log('\n--- Test 17: Update Status - In Transit ---');
-  await trackingService.updateStatus({
-    shipment_id: shipment.id,
-    status: 'in_transit',
-    location: 'Transit Hub - Singapore',
-    notes: 'Package in transit to destination'
-  });
+  await trackingService.updateStatus(
+    {
+      shipment_id: shipment.id,
+      status: 'in_transit',
+      location: 'Transit Hub - Singapore',
+      notes: 'Package in transit to destination'
+    },
+    { did: testProviderDid, identityType: 'kyc' }
+  );
   console.log('✅ Status updated to: in_transit');
 
   // Test 18: Get tracking events

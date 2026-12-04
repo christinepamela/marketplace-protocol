@@ -18,6 +18,11 @@
  *   code does not know: `shipments.order_id` is nullable although Layer 3's
  *   `Shipment` interface declares it `string`, and the unique index
  *   `shipments_order_id_key` allows one shipment per order.
+ * - `logistics_providers` (16), added for B56 from Pam's `information_schema`
+ *   read-back of 4 December 2026 (S45). `identity_did` is text (a DID), while
+ *   `shipments.provider_id` is a uuid pointing at this table's `id`; the two
+ *   are different kinds of value, which is what makes B56's check possible and
+ *   what makes `POST /orders/:id/deliver`'s provider branch suspect.
  * - `escrows`: Pam's read-only list of the real columns, recorded in B52
  *   (`tech_debt.md`): id, order_id, amount, status, rules, held_at,
  *   release_scheduled_at, released_at, refunded_at, dispute_id. The INSERT and
@@ -119,6 +124,27 @@ export const SCHEMA: Record<string, string[]> = {
     'location',
     'notes',
     'timestamp',
+  ],
+  // Ordinal order from the 4 December 2026 read-back. `id` is a uuid,
+  // `identity_did` is the DID that owns the provider, and the rest are the
+  // capability fields the search and quote paths use.
+  logistics_providers: [
+    'id',
+    'business_name',
+    'identity_did',
+    'service_regions',
+    'shipping_methods',
+    'insurance_available',
+    'average_rating',
+    'total_deliveries',
+    'created_at',
+    'routes',
+    'modes',
+    'incoterms_supported',
+    'door_pickup',
+    'door_delivery',
+    'weight_min_kg',
+    'weight_max_kg',
   ],
 };
 
@@ -224,6 +250,7 @@ export interface StubState {
   escrows: Row[];
   shipments: Row[];
   tracking_events: Row[];
+  logistics_providers: Row[];
 }
 
 export interface StubOptions {
@@ -424,6 +451,37 @@ export function makeState(status: OrderStatus, overrides: Row = {}): StubState {
     escrows: [],
     shipments: [],
     tracking_events: [],
+    logistics_providers: [makeProvider()],
+  };
+}
+
+export const STUB_PROVIDER_ID = 'provider-1';
+export const STUB_PROVIDER_DID = 'did:rangkai:logistics-1';
+
+/**
+ * The provider behind `makeShipment()`'s `provider_id`, with all 16 real
+ * columns. `identity_did` is the DID, not the id: B56 compares it with the
+ * caller's DID.
+ */
+export function makeProvider(overrides: Row = {}): Row {
+  return {
+    id: STUB_PROVIDER_ID,
+    business_name: 'SatsFleet Logistics',
+    identity_did: STUB_PROVIDER_DID,
+    service_regions: ['MY', 'SG'],
+    shipping_methods: ['standard', 'express'],
+    insurance_available: true,
+    average_rating: 4.5,
+    total_deliveries: 120,
+    created_at: '2026-11-20T00:00:00.000Z',
+    routes: [{ origin_country: 'MY', destination_country: 'SG' }],
+    modes: ['standard', 'express'],
+    incoterms_supported: ['EXW', 'DAP'],
+    door_pickup: true,
+    door_delivery: true,
+    weight_min_kg: 0.1,
+    weight_max_kg: 500,
+    ...overrides,
   };
 }
 
@@ -439,7 +497,7 @@ export function makeShipment(overrides: Row = {}): Row {
     id: STUB_SHIPMENT,
     order_id: STUB_ORDER,
     quote_id: 'quote-1',
-    provider_id: 'provider-1',
+    provider_id: STUB_PROVIDER_ID,
     tracking_number: 'TRK-0001',
     status: 'in_transit',
     current_location: 'Kuala Lumpur',
