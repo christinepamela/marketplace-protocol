@@ -15,11 +15,11 @@
  *
  * What the stub does NOT prove:
  * - It is an in-memory table, not PostgREST. The column lists live in
- *   `../__fixtures__/fake-supabase.ts`; for `orders` and `order_status_log`
- *   they are taken from the queries this service makes, not from
- *   `information_schema`, so the real columns for those two tables are still
- *   unconfirmed. `changed_by` itself is not new: the insert at
- *   `order.service.ts` already wrote it before this change.
+ *   `../__fixtures__/fake-supabase.ts`; its `orders` (33 columns) and
+ *   `order_status_log` (8) lists were checked column for column against the
+ *   `information_schema` read-back Pam ran on 4 December 2026 (S45), so the
+ *   stub rejects a column the real table does not have. `changed_by` itself is
+ *   not new: the insert at `order.service.ts` already wrote it before D57.
  * - It does not prove the route passes the right DID. The route code is one
  *   line per call site and was read, not executed: `order.routes.ts` is
  *   `src/`-only, which the root `tsc` covers, but running those routes needs a
@@ -142,15 +142,23 @@ describe('D57 the status log records who changed the status', () => {
     ]);
   });
 
-  it('still accepts "system" where no person acted, and only where the caller says so', async () => {
-    // The payment webhooks and the scheduler have no user to name, so they pass
-    // 'system' explicitly. This test pins that they can, not that they do: it
-    // calls the service the way `stripe.routes.ts` and `scheduler.ts` do.
+  it('stores a system actor exactly as given, so the history names the automation (D69)', async () => {
+    // The payment webhooks and the scheduler have no person to name, so since
+    // D69 they pass a prefixed actor: system:stripe, system:btcpay and
+    // system:bitcoin-monitor (this item), system:bitcoin-route (B52),
+    // system:tracking (D68), system:dispute (D70). The service must record it
+    // verbatim: not shorten it to 'system', and not try to read it as a DID.
+    //
+    // What this pins is the service, not the callers. It does not prove each
+    // caller sends the right prefix: those are one-line literals read, not
+    // executed. Driving them needs the Stripe and BTCPay signature adapters
+    // mocked, and the scheduler's path needs a stub for
+    // `bitcoin_payment_addresses` whose columns have not been read back.
     const state = makeState('payment_pending');
     const service = new OrderService(createStubClient(state));
 
-    await service.markAsPaid(ORDER, 'stripe-pi-1', 'system');
+    await service.markAsPaid(ORDER, 'stripe-pi-1', 'system:stripe');
 
-    expect(lastStatusChange(state).changed_by).toBe('system');
+    expect(lastStatusChange(state).changed_by).toBe('system:stripe');
   });
 });

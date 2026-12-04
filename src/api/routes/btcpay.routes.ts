@@ -56,7 +56,8 @@ router.post('/', async (req: Request, res: Response) => {
         }
 
         // D57: no person acted; the payment provider confirmed it.
-        await orderService.markAsPaid(orderId, `btcpay_${event.invoiceId}`, 'system');
+        // D69: system:btcpay, so the history names BTCPay, not "system".
+        await orderService.markAsPaid(orderId, `btcpay_${event.invoiceId}`, 'system:btcpay');
 
         console.log(`[BTCPayWebhook] Order ${orderId} paid via BTCPay (${event.invoiceId})`);
         break;

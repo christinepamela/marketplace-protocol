@@ -532,7 +532,9 @@ export interface UpdateOrderStatusRequest {
    * DID of the identity that changed the status (D57). Required: the status log
    * is dispute evidence, so a caller has to say who acted. Where no person
    * acted -- a payment webhook, or the scheduler confirming a payment -- the
-   * caller passes 'system'.
+   * caller passes a prefixed one (D69): 'system:stripe', 'system:btcpay',
+   * 'system:bitcoin-monitor', 'system:bitcoin-route', 'system:tracking' or
+   * 'system:dispute'. Rows written before D69 hold a plain 'system'.
    */
   changedBy: string;
   reason?: string;

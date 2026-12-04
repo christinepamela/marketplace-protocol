@@ -79,7 +79,8 @@ router.post(
           }
 
           // Mark order as paid. D57: no person acted; Stripe confirmed it.
-          await orderService.markAsPaid(orderId, intent.id, 'system');
+          // D69: system:stripe, so the history names the automation.
+          await orderService.markAsPaid(orderId, intent.id, 'system:stripe');
 
           console.log(`[StripeWebhook] Order ${orderId} marked as paid via Stripe (${intent.id})`);
           break;
@@ -107,8 +108,8 @@ router.post(
             break;
           }
 
-          // D57: no person acted; Stripe confirmed it.
-          await orderService.markAsPaid(orderId, session.payment_intent || session.id, 'system');
+          // D57: no person acted; Stripe confirmed it. D69: system:stripe.
+          await orderService.markAsPaid(orderId, session.payment_intent || session.id, 'system:stripe');
 
           console.log(`[StripeWebhook] Order ${orderId} marked as paid via Stripe Checkout (${session.id})`);
           break;
