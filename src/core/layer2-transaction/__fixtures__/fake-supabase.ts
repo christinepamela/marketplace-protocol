@@ -2,19 +2,28 @@
  * In-memory stand-in for the Supabase client used by the order-service tests.
  *
  * It lives outside `__tests__` because jest treats every file under
- * `__tests__` as a suite. Two suites share it (order status history, and
- * mark-as-paid); a second copy would drift.
+ * `__tests__` as a suite. Three suites share it (order status history,
+ * mark-as-paid, and the Layer 3 delivery scan); a second copy would drift.
  *
- * Where the column lists come from:
+ * Where the column lists come from. The 4 December 2026 (S45) read-back: Pam
+ * ran two `information_schema.columns` selects on the real database and pasted
+ * the output into the channel. Every table below is checked column for column
+ * against that output, so the stub rejects a column PostgREST would reject and
+ * accepts the ones it would accept.
+ * - `orders` (33 columns) and `order_status_log` (8). D71's version of this
+ *   header said they had not been read back; that is no longer true. The real
+ *   `orders` has no `total_amount` or `total_currency`, which is B52's root
+ *   cause seen from the schema side.
+ * - `shipments` (11) and `tracking_events` (6), added for D68. Two facts the
+ *   code does not know: `shipments.order_id` is nullable although Layer 3's
+ *   `Shipment` interface declares it `string`, and the unique index
+ *   `shipments_order_id_key` allows one shipment per order.
  * - `escrows`: Pam's read-only list of the real columns, recorded in B52
  *   (`tech_debt.md`): id, order_id, amount, status, rules, held_at,
  *   release_scheduled_at, released_at, refunded_at, dispute_id. The INSERT and
  *   the unique index `escrows_order_id_key` are taken from
  *   `supabase/migrations/0001_mark_order_paid_with_escrow.sql`, the function
  *   Pam ran and tested on the real database (S45).
- * - `orders` and `order_status_log`: the columns the service's own queries
- *   use. These have NOT been read back from `information_schema`; the D57 note
- *   in `tech_debt.md` says so, and this stub does not claim more than that.
  *
  * Anything not listed is rejected, so a renamed or invented column fails a
  * test instead of passing quietly.
@@ -84,6 +93,32 @@ export const SCHEMA: Record<string, string[]> = {
     'released_at',
     'refunded_at',
     'dispute_id',
+  ],
+  // `status` defaults to 'pending_pickup'; `order_id`, `quote_id`,
+  // `provider_id`, `current_location`, `estimated_delivery` and
+  // `proof_of_delivery_hash` are nullable. The only unique constraints are the
+  // primary key on `id`, `shipments_order_id_key` on `order_id` and
+  // `shipments_tracking_number_key` on `tracking_number`.
+  shipments: [
+    'id',
+    'order_id',
+    'quote_id',
+    'provider_id',
+    'tracking_number',
+    'status',
+    'current_location',
+    'estimated_delivery',
+    'proof_of_delivery_hash',
+    'created_at',
+    'updated_at',
+  ],
+  tracking_events: [
+    'id',
+    'shipment_id',
+    'status',
+    'location',
+    'notes',
+    'timestamp',
   ],
 };
 
@@ -187,6 +222,8 @@ export interface StubState {
   orders: Row[];
   order_status_log: Row[];
   escrows: Row[];
+  shipments: Row[];
+  tracking_events: Row[];
 }
 
 export interface StubOptions {
@@ -385,5 +422,31 @@ export function makeState(status: OrderStatus, overrides: Row = {}): StubState {
     ],
     order_status_log: [],
     escrows: [],
+    shipments: [],
+    tracking_events: [],
+  };
+}
+
+export const STUB_SHIPMENT = 'shipment-1';
+
+/**
+ * One shipment row for the order above, in transit. The columns are the real
+ * `shipments` ones; `order_id` can be set to null because the column is
+ * nullable, even though `Shipment` in Layer 3 declares a string.
+ */
+export function makeShipment(overrides: Row = {}): Row {
+  return {
+    id: STUB_SHIPMENT,
+    order_id: STUB_ORDER,
+    quote_id: 'quote-1',
+    provider_id: 'provider-1',
+    tracking_number: 'TRK-0001',
+    status: 'in_transit',
+    current_location: 'Kuala Lumpur',
+    estimated_delivery: '2026-11-25T00:00:00.000Z',
+    proof_of_delivery_hash: null,
+    created_at: '2026-11-20T00:00:00.000Z',
+    updated_at: '2026-11-20T00:00:00.000Z',
+    ...overrides,
   };
 }

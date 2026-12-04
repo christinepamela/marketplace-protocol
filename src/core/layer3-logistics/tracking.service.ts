@@ -11,6 +11,9 @@ import {
   UpdateShipmentStatusInput,
   ShipmentTrackingInfo,
 } from './types';
+import { OrderService } from '../layer2-transaction/order.service';
+import { VALID_STATE_TRANSITIONS } from '../layer2-transaction/types';
+import type { OrderStatus } from '../layer2-transaction/types';
 
 export class ShipmentService {
   constructor(private supabase: SupabaseClient) {}
@@ -363,21 +366,60 @@ export class ShipmentService {
 
   /**
    * Private: Handle delivery completion
-   * Updates order status and triggers escrow release countdown
+   *
+   * D68: the order moves through the state machine, not around it. A
+   * shipment can reach `delivered` before the vendor advanced the order, so
+   * an order still at `confirmed` or `processing` steps through `shipped`
+   * first and both changes are logged. If the order cannot reach
+   * `delivered` from where it is (for example `paid`, or already past
+   * delivery at `completed`), the status is left alone with a warning; the
+   * shipment's own delivery record is already written by the caller.
    */
   private async handleDelivery(shipment: Shipment): Promise<void> {
-    // Update order status to 'delivered'
-    const { error: orderError } = await this.supabase
-      .from('orders')
-      .update({ 
-        status: 'delivered',
-        delivered_at: new Date().toISOString(),
-      })
-      .eq('id', shipment.order_id);
+    const orderService = new OrderService(this.supabase);
 
-    if (orderError) {
-      console.error('Failed to update order status:', orderError);
-      // Log error but don't throw - shipment delivery is recorded
+    const order = await orderService.getOrderById(shipment.order_id);
+    if (!order) {
+      console.warn(
+        `Delivery scan for shipment ${shipment.id}: order ${shipment.order_id} not found, status left alone`
+      );
+      return;
+    }
+
+    // A rescan of an order already at `delivered` has nothing to record.
+    if (order.status === 'delivered') {
+      return;
+    }
+
+    const steps: OrderStatus[] =
+      order.status === 'confirmed' || order.status === 'processing'
+        ? ['shipped', 'delivered']
+        : ['delivered'];
+
+    let current: OrderStatus = order.status;
+    for (const next of steps) {
+      // `orders.status` is a text column with no CHECK constraint, so a value
+      // outside the union is possible. Treat that as "cannot move" rather than
+      // letting the transition check throw a TypeError on an unknown key.
+      if (!(VALID_STATE_TRANSITIONS[current] ?? []).includes(next)) {
+        console.warn(
+          `Delivery scan for shipment ${shipment.id}: order ${shipment.order_id} is ${current}, ` +
+            `which cannot become ${next}; status left alone, shipment delivery recorded`
+        );
+        return;
+      }
+
+      await orderService.updateStatus({
+        orderId: shipment.order_id,
+        newStatus: next,
+        changedBy: 'system:tracking',
+        reason:
+          next === 'shipped'
+            ? 'Delivery scan: shipment in transit'
+            : 'Delivery scan: shipment delivered',
+        metadata: { shipmentId: shipment.id },
+      });
+      current = next;
     }
 
     // Note: Escrow auto-release happens in Layer 2

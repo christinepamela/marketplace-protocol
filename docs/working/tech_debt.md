@@ -1,6 +1,6 @@
 # Tech Debt: open items
 
-**Last updated:** 2026-12-03 (Session 45)
+**Last updated:** 2026-12-04 (Session 45)
 **Closed items:** `../archive/tech_debt_archive.md`  |  **Companion docs:** `operations.md`, `troubleshooting.md`
 
 ---
@@ -102,7 +102,6 @@ B = broken but shipped. D = deferred or partial. R = roadmap, not v1.
 | D64 | Product visibility states differ from the spec | Low-Medium |
 | D65 | Reference client: clean-up and marketplace-entrepreneur tools | Medium |
 | D66 | Order timeline shows the raw `changed_by` string | Low |
-| D68 | A delivery scan writes the order's status directly (no state machine, no history) | Medium-High |
 | D69 | Automated status changes are all logged as plain `'system'` | Medium |
 | D70 | The dispute service writes order status directly (no state machine, no history) | Medium-High |
 | D72 | The database holds test data: inventory, backup and cleanup before real funds | High, before real funds |
@@ -773,12 +772,6 @@ US eliminating $800 de minimis for some corridors. Surface "expect duties" warni
 **Where:** `rangkai-marketplace/components/orders/OrderTimeline.tsx` (lines 79 to 81), fed by `src/api/routes/order.routes.ts` (`GET /:id/history`). Found while fixing D57, S45.
 **Fix (decided, Pam, S45):** role labels (Buyer, Seller, Logistics provider, Automatic), worked out in the marketplace by comparing `changed_by` with the order's `buyerDid`, `vendorDid` and `logisticsProviderId`. Anything starting `system:` shows as "Automatic (payment provider)" and the like; an old plain `system` row shows as "Automatic". The full DID stays visible to arbitrators. No names come from the protocol. It goes on the approved list only after D69 is merged, because it needs the `system:` prefixes to exist.
 **Priority:** Low. Cosmetic; the stored value is right.
-
-### D68. A delivery scan writes the order's status directly
-**What:** `TrackingService.handleDelivery` (reached when a shipment is set to `delivered` and from `addProofOfDelivery`) sets `orders.status = 'delivered'` with a direct write. It skips the state machine and writes no `order_status_log` row; an error is only logged. Split from D67, S45 (D67a).
-**Where:** `src/core/layer3-logistics/tracking.service.ts` (`handleDelivery`, about lines 365 to 385).
-**Fix (decided, Pam, S45):** route it through `OrderService.updateStatus`, enforcing `VALID_STATE_TRANSITIONS`; the table is not widened. A scan on a `confirmed` or `processing` order steps through `shipped`, then `delivered`, with both changes logged, actor `system:tracking`. A scan on a `shipped` order logs one change. If the transition is still invalid (for example the order is `paid`), leave the order unchanged, log a warning and keep the shipment's own delivery record; do not force the status.
-**Priority:** Medium-High. Normal stage-2 work now that the decision is made.
 
 ### D69. Automated status changes are all logged as plain 'system'
 **What:** D57 made every caller say who acted. The automated callers pass `'system'`: the Stripe webhook (two sites), the BTCPay webhook and the scheduler's Bitcoin monitor. A reader of the history cannot tell which automation acted. Split from D67, S45 (D67b).
