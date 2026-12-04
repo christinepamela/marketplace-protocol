@@ -103,7 +103,6 @@ B = broken but shipped. D = deferred or partial. R = roadmap, not v1.
 | D64 | Product visibility states differ from the spec | Low-Medium |
 | D65 | Reference client: clean-up and marketplace-entrepreneur tools | Medium |
 | D66 | Order timeline shows the raw `changed_by` string | Low |
-| D69 | Automated status changes are all logged as plain `'system'` | Medium |
 | D70 | The dispute service writes order status directly (no state machine, no history) | Medium-High |
 | D74 | A delivery scan leaves a `paid` order alone, but logistics' proof of delivery should move it to `delivered` | Medium-High |
 | D75 | Completing an order and releasing its escrow are two separate steps in `POST /orders/:id/complete` | Medium-High, before real funds |
@@ -251,6 +250,7 @@ Interacts with B20: weight bounds are the one matcher filter with no graceful-de
 **What:** Release time is payment plus 7 days, and the only other condition is `delivered`. Delivered on day 6 means release on day 7, 24 hours into the 72-hour dispute window. The default escrow rules say a 7-day dispute window, the service hard-codes 72 hours, and governance's `update_dispute_window` is read by nothing.
 **Where:** `escrow.service.ts` (lines 151 to 180, 206), `layer2-transaction/types.ts` (line 255), `dispute.service.ts` (line 41).
 **Fix:** Release at the later of the hold time and delivery plus the dispute window. One dispute-window setting read by both.
+**Decided (Pam, S45, 4 Dec 2026):** the buyer's time to dispute is **7 days** by default, which is what the confirmed architecture already says (`payments_and_fees.md`, "The window after delivery": default 7 days, seller may offer 14 or 30, shown to the buyer before paying and saved on the order, buyer's early confirmation releases at once). The code does not match: the dispute service allows 72 hours, the escrow rules say 7 days from payment. **Parked together with D75**, because release is one function there: the fix is to release at the later of the hold time and delivery plus the order's own window, and to make the dispute service read the same setting. The architecture docs are updated when that code changes, not before: their gap list describes today's code correctly. Note: the USD 5,000 / 24-hour wait in `payments_and_fees.md` applies to arbitration rulings, not to the normal release at the end of the window; no amount threshold for normal release is written anywhere.
 **Priority:** Medium-High.
 
 ### B34. Disputes needing arbitration cannot be resolved, and the seller deadline is not enforced
@@ -782,12 +782,6 @@ US eliminating $800 de minimis for some corridors. Surface "expect duties" warni
 **Where:** `rangkai-marketplace/components/orders/OrderTimeline.tsx` (lines 79 to 81), fed by `src/api/routes/order.routes.ts` (`GET /:id/history`). Found while fixing D57, S45.
 **Fix (decided, Pam, S45):** role labels (Buyer, Seller, Logistics provider, Automatic), worked out in the marketplace by comparing `changed_by` with the order's `buyerDid`, `vendorDid` and `logisticsProviderId`. Anything starting `system:` shows as "Automatic (payment provider)" and the like; an old plain `system` row shows as "Automatic". The full DID stays visible to arbitrators. No names come from the protocol. It goes on the approved list only after D69 is merged, because it needs the `system:` prefixes to exist.
 **Priority:** Low. Cosmetic; the stored value is right.
-
-### D69. Automated status changes are all logged as plain 'system'
-**What:** D57 made every caller say who acted. The automated callers pass `'system'`: the Stripe webhook (two sites), the BTCPay webhook and the scheduler's Bitcoin monitor. A reader of the history cannot tell which automation acted. Split from D67, S45 (D67b).
-**Where:** `src/api/routes/stripe.routes.ts`, `src/api/routes/btcpay.routes.ts`, `src/api/scheduler.ts`, and the D57 test that pins `'system'` (`src/core/layer2-transaction/__tests__/order-status-changed-by.test.ts`).
-**Fix (decided, Pam, S45):** the actors are `system:stripe`, `system:btcpay`, `system:bitcoin-monitor` (the scheduler), `system:bitcoin-route` (B52), `system:tracking` (D68) and `system:dispute` (D70). Where a dispute path knows the person who acted, such as the arbiter, record their DID instead. Old `'system'` rows are not rewritten. This item changes the three existing callers and that test; the last three actors are used by their own items.
-**Priority:** Medium. Needed before D66. Normal stage-2 work.
 
 ### D70. The dispute service writes order status directly
 **What:** `DisputeService.pauseEscrow` sets `orders.status = 'disputed'`, and `executeResolution` sets `refunded` or `completed` together with `escrow_status`, both by direct write: no state-machine check, no `order_status_log` row, and errors are only logged. Resolution is several separate writes (order, escrow, `escrow_log`, dispute, dispute event), so a failure part-way leaves a dispute "resolved" with the order and escrow unmoved. `openDispute` already allows a dispute only on a `delivered` order within 72 hours, so a dispute on a `paid` order cannot happen today. Split from D67, S45 (D67c).
