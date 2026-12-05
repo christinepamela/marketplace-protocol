@@ -8,6 +8,7 @@
 
 import { OrderPaymentError } from '../../core/layer2-transaction/order.service';
 import { ShipmentForbiddenError } from '../../core/layer3-logistics/tracking.service';
+import { DisputeError } from '../../core/layer4-trust/dispute.service';
 
 // Standard error codes
 export enum ErrorCode {
@@ -249,6 +250,32 @@ export function toPaymentApiError(error: unknown): ApiError {
 export function toShipmentApiError(error: unknown): unknown {
   if (error instanceof ShipmentForbiddenError) {
     return new ApiError(ErrorCode.FORBIDDEN, error.message);
+  }
+  return error;
+}
+
+/**
+ * D70: map a dispute function's SQLSTATEs, thrown by the dispute service as
+ * `DisputeError`, onto the API's status codes. RK400 is a bad request, RK403
+ * only the buyer may open, RK404 a missing order, dispute or escrow, and RK409
+ * a wrong state (order not delivered, window expired, a dispute already
+ * exists, escrow already settled). The function raises RK409 for several
+ * different conflicts and names the one in its message, so the API code is the
+ * general CONFLICT rather than one of the narrower dispute codes. Everything
+ * else goes through `toApiError` unchanged.
+ */
+export function toDisputeApiError(error: unknown): unknown {
+  if (error instanceof DisputeError) {
+    if (error.code === 'RK400') {
+      return new ApiError(ErrorCode.VALIDATION_ERROR, error.message);
+    }
+    if (error.code === 'RK403') {
+      return new ApiError(ErrorCode.FORBIDDEN, error.message);
+    }
+    if (error.code === 'RK404') {
+      return new ApiError(ErrorCode.NOT_FOUND, error.message);
+    }
+    return new ApiError(ErrorCode.CONFLICT, error.message);
   }
   return error;
 }

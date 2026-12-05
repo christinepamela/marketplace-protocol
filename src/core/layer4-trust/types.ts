@@ -72,6 +72,14 @@ export interface CreateDisputeInput {
   evidence?: DisputeEvidence;
 }
 
+/**
+ * D70: dispute timing lives in the code, not in the SQL function. The window
+ * is 72 hours today; B33 changes this setting, not the function. The vendor's
+ * response deadline is 48 hours, as it was before.
+ */
+export const DEFAULT_DISPUTE_WINDOW_HOURS = 72;
+export const DEFAULT_VENDOR_RESPONSE_HOURS = 48;
+
 export interface SubmitVendorResponseInput {
   dispute_id: string;
   vendor_did: string;

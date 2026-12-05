@@ -3,6 +3,8 @@
 
 import { SupabaseClient } from '@supabase/supabase-js';
 import {
+  DEFAULT_DISPUTE_WINDOW_HOURS,
+  DEFAULT_VENDOR_RESPONSE_HOURS,
   Dispute,
   CreateDisputeInput,
   SubmitVendorResponseInput,
@@ -13,76 +15,158 @@ import {
   DisputeStats,
 } from './types';
 
+/**
+ * D70: the two dispute functions
+ * (`supabase/migrations/0003_resolve_dispute_with_escrow.sql` and
+ * `0004_open_dispute_with_escrow.sql`) raise SQLSTATEs so the caller can tell
+ * their failures apart; the Supabase client returns that code as
+ * `error.code`. Same shape as D71's `OrderPaymentError`.
+ */
+export type DisputeFunctionErrorCode = 'RK400' | 'RK403' | 'RK404' | 'RK409';
+
+const DISPUTE_FUNCTION_MEANING: Record<DisputeFunctionErrorCode, string> = {
+  RK400: 'the request is missing an argument or has an invalid one, so nothing was written',
+  RK403: "only the order's buyer may open a dispute",
+  RK404: 'the order, dispute or escrow does not exist',
+  RK409: 'the order, escrow or dispute is not in a state that allows this',
+};
+
+function isDisputeFunctionErrorCode(
+  code: string
+): code is DisputeFunctionErrorCode {
+  return (
+    code === 'RK400' || code === 'RK403' || code === 'RK404' || code === 'RK409'
+  );
+}
+
+/**
+ * The actor on an automatic resolution or escalation (D70). A person's DID is
+ * passed by the caller instead; rows written before D70 hold a plain 'system'.
+ */
+export const SYSTEM_DISPUTE_ACTOR = 'system:dispute';
+
+/** What `open_dispute_with_escrow` returns. */
+export interface OpenDisputeResult {
+  result: 'opened';
+  dispute_id: string;
+  dispute_number: string;
+  order_id: string;
+}
+
+/** What `resolve_dispute_with_escrow` returns. */
+export interface ResolveDisputeResult {
+  result: 'resolved' | 'already_done';
+  dispute_id: string;
+  order_id?: string;
+  order_status?: string;
+  escrow_status?: string;
+}
+
+/**
+ * Thrown when a dispute function refuses the request. `code` is the
+ * function's SQLSTATE, so an API route can answer RK403 as a 403, RK404 as a
+ * 404 and RK409 as a 409 instead of a generic server error.
+ */
+export class DisputeError extends Error {
+  readonly code: DisputeFunctionErrorCode;
+
+  constructor(code: DisputeFunctionErrorCode, message: string) {
+    super(message);
+    this.name = 'DisputeError';
+    this.code = code;
+  }
+}
+
+/**
+ * Timing rules that live in the code, not in the database functions (D70).
+ */
+export interface DisputeServiceOptions {
+  /** Hours after delivery in which the buyer may open a dispute. */
+  disputeWindowHours?: number;
+  /** Hours the vendor has to respond. */
+  vendorResponseHours?: number;
+}
+
 export class DisputeService {
-  constructor(private supabase: SupabaseClient) {}
+  private disputeWindowHours: number;
+  private vendorResponseHours: number;
+
+  constructor(
+    private supabase: SupabaseClient,
+    options: DisputeServiceOptions = {}
+  ) {
+    this.disputeWindowHours =
+      options.disputeWindowHours ?? DEFAULT_DISPUTE_WINDOW_HOURS;
+    this.vendorResponseHours =
+      options.vendorResponseHours ?? DEFAULT_VENDOR_RESPONSE_HOURS;
+  }
 
   /**
-   * Open a new dispute
-   * Only buyer can open within 72h of delivery
+   * Open a new dispute (D70).
+   *
+   * One `supabase.rpc('open_dispute_with_escrow', ...)` call. The function
+   * writes the dispute (`awaiting_vendor`), the order (`disputed`), its history
+   * row, the escrow (`disputed`, linked to the dispute), the escrow log and the
+   * `opened` event in one transaction, so a failure part-way leaves none of
+   * them behind. It also refuses a caller who is not the order's buyer
+   * (RK403), an order that is not `delivered` or is past the window (RK409), a
+   * second dispute for the order (RK409) and an escrow that is not `held`
+   * (RK409). This replaced five separate writes and a `pauseEscrow` call whose
+   * errors were all ignored.
+   *
+   * Timing stays here, not in SQL: the window the buyer may open in
+   * (`disputeWindowHours`, 72 today; B33 changes the setting) and the vendor's
+   * deadline (`vendorResponseHours`) are passed in; the function only writes.
    */
   async openDispute(input: CreateDisputeInput): Promise<Dispute> {
-    const { data: order, error: orderError } = await this.supabase
-      .from('orders')
-      .select('*')
-      .eq('id', input.order_id)
-      .single();
-
-    if (orderError || !order) {
-      throw new Error('Order not found');
-    }
-
-    if (order.status !== 'delivered') {
-      throw new Error('Can only dispute delivered orders');
-    }
-
-    const deliveredAt = new Date(order.delivered_at);
-    const hoursSinceDelivery = (Date.now() - deliveredAt.getTime()) / (1000 * 60 * 60);
-
-    if (hoursSinceDelivery > 72) {
-      throw new Error('Dispute window expired (72 hours after delivery)');
-    }
-
-    const { data: existing } = await this.supabase
-      .from('disputes')
-      .select('id')
-      .eq('order_id', input.order_id)
-      .single();
-
-    if (existing) {
-      throw new Error('Dispute already exists for this order');
-    }
-
     const disputeNumber = await this.generateDisputeNumber();
 
     const vendorResponseDue = new Date();
-    vendorResponseDue.setHours(vendorResponseDue.getHours() + 48);
+    vendorResponseDue.setHours(
+      vendorResponseDue.getHours() + this.vendorResponseHours
+    );
 
-    const { data: dispute, error } = await this.supabase
-      .from('disputes')
-      .insert({
-        dispute_number: disputeNumber,
-        order_id: input.order_id,
-        buyer_did: input.buyer_did,
-        vendor_did: order.vendor_did,
-        dispute_type: input.dispute_type,
-        description: input.description,
-        evidence: input.evidence || {},
-        status: 'awaiting_vendor',
-        vendor_response_due_at: vendorResponseDue.toISOString(),
-      })
-      .select()
-      .single();
+    const { data, error } = await this.supabase.rpc(
+      'open_dispute_with_escrow',
+      {
+        p_order_id: input.order_id,
+        p_buyer_did: input.buyer_did,
+        p_dispute_type: input.dispute_type,
+        p_description: input.description,
+        p_evidence: input.evidence ?? {},
+        p_dispute_number: disputeNumber,
+        p_window_hours: this.disputeWindowHours,
+        p_vendor_due_at: vendorResponseDue.toISOString(),
+      }
+    );
 
     if (error) {
-      throw new Error(`Failed to create dispute: ${error.message}`);
+      // Never swallow it: the function's codes are the only way to tell a
+      // missing order from a caller who is not the buyer from a wrong state.
+      const code = String(error.code || '');
+      if (isDisputeFunctionErrorCode(code)) {
+        throw new DisputeError(
+          code,
+          `${DISPUTE_FUNCTION_MEANING[code]}: ${error.message}`
+        );
+      }
+      throw new Error(
+        `open_dispute_with_escrow failed${code ? ` (${code})` : ''}: ${error.message}`
+      );
     }
 
-    // Pause escrow — flag both order and escrow record
-    await this.pauseEscrow(input.order_id, dispute.id);
+    const result = data as OpenDisputeResult | null;
+    if (!result || result.result !== 'opened' || !result.dispute_id) {
+      throw new Error(
+        `open_dispute_with_escrow returned an unexpected result: ${JSON.stringify(
+          data
+        )}`
+      );
+    }
 
-    await this.logEvent(dispute.id, 'opened', input.buyer_did, 'Dispute opened by buyer');
-
-    return dispute;
+    // The function returns the new id; the caller gets the row it wrote, so
+    // the API's response is the stored dispute and not a guess.
+    return this.getDispute(result.dispute_id);
   }
 
   /**
@@ -131,9 +215,18 @@ export class DisputeService {
     const result = await this.evaluateForAutoResolution(dispute);
 
     if (result.can_auto_resolve) {
-      await this.resolveDispute(disputeId, result.resolution!, result.reasoning, 'system');
+      await this.resolveDispute(
+        disputeId,
+        result.resolution!,
+        result.reasoning,
+        SYSTEM_DISPUTE_ACTOR
+      );
     } else {
-      await this.escalateToArbitration(disputeId, result.reasoning);
+      await this.escalateToArbitration(
+        disputeId,
+        result.reasoning,
+        SYSTEM_DISPUTE_ACTOR
+      );
     }
   }
 
@@ -191,8 +284,26 @@ export class DisputeService {
   }
 
   /**
-   * Resolve dispute and execute escrow action
-   * FIX: Was previously only logging to console — now calls EscrowService correctly
+   * Resolve a dispute and settle the order and its escrow (D70).
+   *
+   * One `supabase.rpc('resolve_dispute_with_escrow', ...)` call. The function
+   * writes the dispute (`resolved`), the `resolved` event, the escrow, the
+   * escrow log, the order (`refunded` or `completed`) and its history row in
+   * one transaction, so a dispute can no longer be `resolved` while the order
+   * and escrow stay where they were. A repeat call with the same resolution on
+   * a resolved dispute returns `already_done` and is a success; a different
+   * resolution, a closed dispute, an order that is not `disputed` or a settled
+   * escrow is RK409.
+   *
+   * No money moves here and no payment provider is called. `partial_refund`
+   * only records `manual_split_required` in the `resolved` event's metadata:
+   * the split itself is a manual calculation. The old code also tried to write
+   * a separate `partial_refund_pending` event, which the live table's
+   * `valid_event_type` check refuses (and the error was dropped), so that flag
+   * was never recorded.
+   *
+   * `resolvedBy` is the actor in the history row and the event: the person or
+   * arbiter who ruled, or `SYSTEM_DISPUTE_ACTOR` from the automatic path.
    */
   async resolveDispute(
     disputeId: string,
@@ -200,118 +311,64 @@ export class DisputeService {
     reason: string,
     resolvedBy: string
   ): Promise<Dispute> {
-    const { data: dispute, error } = await this.supabase
-      .from('disputes')
-      .update({
-        status: 'resolved',
-        resolution,
-        resolution_reason: reason,
-        resolved_at: new Date().toISOString(),
-      })
-      .eq('id', disputeId)
-      .select()
-      .single();
+    const { data, error } = await this.supabase.rpc(
+      'resolve_dispute_with_escrow',
+      {
+        p_dispute_id: disputeId,
+        p_resolution: resolution,
+        p_reason: reason,
+        p_resolved_by: resolvedBy,
+      }
+    );
 
     if (error) {
-      throw new Error(`Failed to resolve dispute: ${error.message}`);
-    }
-
-    await this.logEvent(disputeId, 'resolved', resolvedBy, `Resolved: ${resolution}`);
-
-    // Execute the resolution — this is what was missing before
-    await this.executeResolution(dispute);
-
-    return dispute;
-  }
-
-  /**
-   * Execute resolution — moves escrow funds and updates order status
-   * FIX: Replaced console.log() stubs with real Supabase operations
-   */
-  private async executeResolution(dispute: Dispute): Promise<void> {
-    const orderId = dispute.order_id;
-
-    // Determine escrow action and final order status based on resolution
-    const isBuyerRefund = dispute.resolution === 'full_refund' || dispute.resolution === 'partial_refund';
-    const newOrderStatus = isBuyerRefund ? 'refunded' : 'completed';
-    const newEscrowStatus = isBuyerRefund ? 'refunded' : 'released';
-
-    // 1. Update the escrow record
-    const { error: escrowError } = await this.supabase
-      .from('escrows')
-      .update({
-        status: newEscrowStatus,
-        ...(isBuyerRefund
-          ? { refunded_at: new Date().toISOString() }
-          : { released_at: new Date().toISOString() }),
-      })
-      .eq('order_id', orderId);
-
-    if (escrowError) {
-      // Log but do not throw — order status update should still proceed
-      console.error(`[DisputeService] Failed to update escrow for order ${orderId}:`, escrowError);
-    }
-
-    // 2. Log the escrow action
-    if (!escrowError) {
-      const { data: escrowRecord } = await this.supabase
-        .from('escrows')
-        .select('id')
-        .eq('order_id', orderId)
-        .single();
-
-      if (escrowRecord) {
-        await this.supabase
-          .from('escrow_log')
-          .insert({
-            escrow_id: escrowRecord.id,
-            action: newEscrowStatus,
-            reason: `Dispute ${dispute.dispute_number} resolved: ${dispute.resolution}`,
-            timestamp: new Date().toISOString(),
-          });
+      const code = String(error.code || '');
+      if (isDisputeFunctionErrorCode(code)) {
+        throw new DisputeError(
+          code,
+          `${DISPUTE_FUNCTION_MEANING[code]}: ${error.message}`
+        );
       }
-    }
-
-    // 3. Update order status
-    const { error: orderError } = await this.supabase
-      .from('orders')
-      .update({
-        status: newOrderStatus,
-        escrow_status: newEscrowStatus,
-        updated_at: new Date().toISOString(),
-      })
-      .eq('id', orderId);
-
-    if (orderError) {
-      console.error(`[DisputeService] Failed to update order ${orderId} status:`, orderError);
-    }
-
-    // 4. For partial_refund — create a note (actual split payout needs Stripe/BTC logic)
-    if (dispute.resolution === 'partial_refund') {
-      await this.logEvent(
-        dispute.id,
-        'partial_refund_pending',
-        'system',
-        'Partial refund flagged — requires manual payout split calculation'
+      throw new Error(
+        `resolve_dispute_with_escrow failed${code ? ` (${code})` : ''}: ${error.message}`
       );
     }
 
-    console.log(
-      `[DisputeService] Resolution executed: order=${orderId} resolution=${dispute.resolution} ` +
-      `escrow=${newEscrowStatus} order_status=${newOrderStatus}`
-    );
+    const result = data as ResolveDisputeResult | null;
+    if (
+      !result ||
+      (result.result !== 'resolved' && result.result !== 'already_done')
+    ) {
+      throw new Error(
+        `resolve_dispute_with_escrow returned an unexpected result: ${JSON.stringify(
+          data
+        )}`
+      );
+    }
+
+    return this.getDispute(disputeId);
   }
 
   /**
-   * Escalate to arbitration
+   * Escalate to arbitration.
+   *
+   * `actor` is recorded in the `escalated` event (D70): the automatic path
+   * passes `SYSTEM_DISPUTE_ACTOR`, and an arbiter or a person ruling passes
+   * their own DID. The dispute row still moves to `arbitration`; that write is
+   * unchanged by D70 and its error is still not checked, so the event - not
+   * the row - is the reliable record of the escalation.
    */
-  async escalateToArbitration(disputeId: string, reason: string): Promise<void> {
+  async escalateToArbitration(
+    disputeId: string,
+    reason: string,
+    actor: string
+  ): Promise<void> {
     await this.supabase
       .from('disputes')
       .update({ status: 'arbitration', requires_arbitration: true })
       .eq('id', disputeId);
 
-    await this.logEvent(disputeId, 'escalated', 'system', reason);
+    await this.logEvent(disputeId, 'escalated', actor, reason);
   }
 
   /**
@@ -424,40 +481,5 @@ export class DisputeService {
     await this.supabase
       .from('dispute_events')
       .insert({ dispute_id: disputeId, event_type: eventType, actor_did: actorDid, description });
-  }
-
-  /**
-   * Pause escrow on dispute open
-   * FIX: Now correctly flags both order and escrow record as disputed
-   */
-  private async pauseEscrow(orderId: string, disputeId: string): Promise<void> {
-    // Flag the order
-    await this.supabase
-      .from('orders')
-      .update({ status: 'disputed', updated_at: new Date().toISOString() })
-      .eq('id', orderId);
-
-    // Flag the escrow record — this was missing before
-    const { data: escrow } = await this.supabase
-      .from('escrows')
-      .select('id')
-      .eq('order_id', orderId)
-      .single();
-
-    if (escrow) {
-      await this.supabase
-        .from('escrows')
-        .update({ status: 'disputed', dispute_id: disputeId })
-        .eq('id', escrow.id);
-
-      await this.supabase
-        .from('escrow_log')
-        .insert({
-          escrow_id: escrow.id,
-          action: 'disputed',
-          reason: `Dispute opened for order ${orderId}`,
-          timestamp: new Date().toISOString(),
-        });
-    }
   }
 }

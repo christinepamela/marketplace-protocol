@@ -23,6 +23,18 @@
  *   `shipments.provider_id` is a uuid pointing at this table's `id`; the two
  *   are different kinds of value, which is what makes B56's check possible and
  *   what makes `POST /orders/:id/deliver`'s provider branch suspect.
+ * - `disputes`, `dispute_events` and `escrow_log`, added for D70 and checked
+ *   column for column against Pam's `information_schema.columns` read-back of
+ *   5 December 2026 (S45): `disputes` (18 columns), `dispute_events` (7) and
+ *   `escrow_log` (5), in the ordinal order she pasted. The same read-back
+ *   confirmed the keys the stub enforces: `disputes_dispute_number_key`
+ *   (unique on `dispute_number`), `dispute_events_dispute_id_fkey`
+ *   (`dispute_id` -> `disputes.id`) and `escrow_log_escrow_id_fkey`
+ *   (`escrow_id` -> `escrows.id`), plus `escrows_order_id_key` on `escrows`.
+ *   Two nullable columns worth knowing: `disputes.order_id` and
+ *   `dispute_events.dispute_id` are both nullable (`resolve_dispute_with_escrow`
+ *   refuses a dispute with no order, RK404), and `disputes.status` defaults to
+ *   `'open'` although the function always writes `'awaiting_vendor'`.
  * - `escrows`: Pam's read-only list of the real columns, recorded in B52
  *   (`tech_debt.md`): id, order_id, amount, status, rules, held_at,
  *   release_scheduled_at, released_at, refunded_at, dispute_id. The INSERT and
@@ -146,7 +158,107 @@ export const SCHEMA: Record<string, string[]> = {
     'weight_min_kg',
     'weight_max_kg',
   ],
+  // D70. Checked against Pam's information_schema read-back of 5 December 2026
+  // (S45); see the file header for the keys and the nullable columns.
+  disputes: [
+    'id',
+    'dispute_number',
+    'order_id',
+    'buyer_did',
+    'vendor_did',
+    'dispute_type',
+    'description',
+    'evidence',
+    'vendor_response',
+    'status',
+    'resolution',
+    'resolution_reason',
+    'requires_arbitration',
+    'arbitrator_id',
+    'arbitrator_decision',
+    'opened_at',
+    'vendor_response_due_at',
+    'resolved_at',
+  ],
+  dispute_events: [
+    'id',
+    'dispute_id',
+    'event_type',
+    'actor_did',
+    'description',
+    'metadata',
+    'occurred_at',
+  ],
+  escrow_log: ['id', 'escrow_id', 'action', 'reason', 'timestamp'],
 };
+
+/**
+ * Check constraints the stub models. They matter here because the calling code
+ * drops an insert error: `logEvent` ignores the result, which is how the
+ * `partial_refund_pending` event (`valid_event_type` refuses it) went
+ * unrecorded for so long.
+ *
+ * Source: Pam's `pg_get_constraintdef` output of 5 December 2026 (S45), which
+ * gives each allowed list verbatim - `valid_event_type`, `valid_dispute_type`,
+ * `valid_resolution`, `valid_status` on `disputes`, and `escrows_status_check`
+ * on `escrows`. The same output shows the delete rules: `disputes.order_id`
+ * references `orders` ON DELETE RESTRICT, while `dispute_events`,
+ * `escrow_log` and `escrows` all cascade.
+ *
+ * A NULL value passes, as it does in SQL: every one of these checks is written
+ * as `x = ANY (...)`, which is unknown rather than false for a NULL.
+ */
+const CHECKS: Record<string, Record<string, string[]>> = {
+  dispute_events: {
+    event_type: [
+      'opened',
+      'vendor_responded',
+      'evidence_added',
+      'escalated',
+      'arbitrator_assigned',
+      'decision_made',
+      'resolved',
+      'closed',
+    ],
+  },
+  disputes: {
+    dispute_type: ['quality', 'non_receipt', 'logistics', 'change_of_mind', 'other'],
+    status: [
+      'open',
+      'awaiting_vendor',
+      'awaiting_evidence',
+      'under_review',
+      'arbitration',
+      'resolved',
+      'closed',
+    ],
+    resolution: ['full_refund', 'partial_refund', 'no_refund', 'vendor_wins'],
+  },
+  escrows: {
+    status: ['none', 'held', 'released', 'refunded', 'disputed'],
+  },
+};
+
+function checkConstraintViolation(
+  table: string,
+  row: Row
+): { code: string; message: string } | null {
+  const checks = CHECKS[table];
+  if (!checks) return null;
+  for (const column of Object.keys(checks)) {
+    const value = row[column];
+    if (value === undefined || value === null) continue;
+    if (!checks[column].includes(String(value))) {
+      return {
+        code: '23514',
+        message:
+          `new row for relation "${table}" violates check constraint on ` +
+          `${column}: "${value}"`,
+      };
+    }
+  }
+  return null;
+}
 
 function assertColumns(table: string, row: Row): void {
   const columns = SCHEMA[table];
@@ -218,6 +330,10 @@ export class FakeQuery implements PromiseLike<{ data: any; error: any }> {
   private execute(): { data: any; error: any } {
     if (this.mode === 'insert') {
       const row = { id: this.nextId(), ...this.payload };
+      const violation = checkConstraintViolation(this.table, row);
+      if (violation) {
+        return { data: null, error: violation };
+      }
       this.store.push(row);
       return { data: this.wantSingle ? row : [row], error: null };
     }
@@ -251,6 +367,9 @@ export interface StubState {
   shipments: Row[];
   tracking_events: Row[];
   logistics_providers: Row[];
+  disputes: Row[];
+  dispute_events: Row[];
+  escrow_log: Row[];
 }
 
 export interface StubOptions {
@@ -391,13 +510,24 @@ export function createStubClient(
       return new FakeQuery(table, store, () => `${table}-${++counter}`);
     },
     async rpc(name: string, args: Row) {
-      if (name !== 'mark_order_paid_with_escrow') {
+      if (
+        name !== 'mark_order_paid_with_escrow' &&
+        name !== 'open_dispute_with_escrow' &&
+        name !== 'resolve_dispute_with_escrow'
+      ) {
         throw new Error(`stub: unknown rpc "${name}"`);
       }
       if (options.rpcError) {
         return { data: null, error: options.rpcError };
       }
-      return markOrderPaidWithEscrow(state, args, () => `escrow-${++counter}`);
+      const nextId = (prefix: string) => () => `${prefix}-${++counter}`;
+      if (name === 'open_dispute_with_escrow') {
+        return openDisputeWithEscrow(state, args, nextId('dispute'));
+      }
+      if (name === 'resolve_dispute_with_escrow') {
+        return resolveDisputeWithEscrow(state, args, nextId('event'));
+      }
+      return markOrderPaidWithEscrow(state, args, nextId('escrow'));
     },
   };
   return client as unknown as SupabaseClient;
@@ -452,6 +582,9 @@ export function makeState(status: OrderStatus, overrides: Row = {}): StubState {
     shipments: [],
     tracking_events: [],
     logistics_providers: [makeProvider()],
+    disputes: [],
+    dispute_events: [],
+    escrow_log: [],
   };
 }
 
@@ -506,5 +639,455 @@ export function makeShipment(overrides: Row = {}): Row {
     created_at: '2026-11-20T00:00:00.000Z',
     updated_at: '2026-11-20T00:00:00.000Z',
     ...overrides,
+  };
+}
+export const STUB_DISPUTE_ID = 'dispute-1';
+export const STUB_DISPUTE_NUMBER = 'DIS-TEST-001';
+export const STUB_ESCROW_ID = 'escrow-1';
+export const STUB_ARBITER = 'did:rangkai:arbiter-1';
+
+/**
+ * One escrow row for the order above, with the ten real `escrows` columns.
+ * `held` is what both dispute functions require; `full_refund` and
+ * `vendor_wins` settle it to `refunded` and `released`.
+ */
+export function makeEscrow(overrides: Row = {}): Row {
+  return {
+    id: STUB_ESCROW_ID,
+    order_id: STUB_ORDER,
+    amount: { amount: 100, currency: 'USD' },
+    status: 'held',
+    rules: { holdDuration: 7 },
+    held_at: '2026-11-21T00:00:00.000Z',
+    release_scheduled_at: '2026-11-28T00:00:00.000Z',
+    released_at: null,
+    refunded_at: null,
+    dispute_id: null,
+    ...overrides,
+  };
+}
+
+/**
+ * One dispute row as `open_dispute_with_escrow` leaves it. Only used for
+ * setups where a dispute already exists; the function's own writes are
+ * asserted in the D70 suite.
+ */
+export function makeDispute(overrides: Row = {}): Row {
+  return {
+    id: STUB_DISPUTE_ID,
+    dispute_number: STUB_DISPUTE_NUMBER,
+    order_id: STUB_ORDER,
+    buyer_did: STUB_BUYER,
+    vendor_did: STUB_VENDOR,
+    dispute_type: 'quality',
+    description: 'The goods arrived damaged',
+    evidence: {},
+    vendor_response: null,
+    status: 'awaiting_vendor',
+    resolution: null,
+    resolution_reason: null,
+    requires_arbitration: false,
+    arbitrator_id: null,
+    arbitrator_decision: null,
+    opened_at: '2026-12-05T00:00:00.000Z',
+    vendor_response_due_at: '2026-12-07T00:00:00.000Z',
+    resolved_at: null,
+    ...overrides,
+  };
+}
+
+/**
+ * `open_dispute_with_escrow`, transcribed from
+ * `supabase/migrations/0004_open_dispute_with_escrow.sql`: the same argument
+ * checks (RK400), the same order of refusals (RK404 order, RK403 not the
+ * buyer, RK409 not delivered, RK409 past the window, RK409 a dispute already
+ * exists, RK404 no escrow, RK409 escrow not held), and the same six writes as
+ * one unit. The unique index on `disputes.dispute_number` and the foreign keys
+ * from `dispute_events` and `escrow_log` are enforced the way the table would.
+ *
+ * The real function locks the order and escrow rows; this stub is synchronous
+ * and can model one caller at a time, not real concurrency.
+ */
+export function openDisputeWithEscrow(
+  state: StubState,
+  args: Row,
+  nextId: () => string
+): { data: any; error: any } {
+  const orderId = args.p_order_id;
+  const buyerDid = args.p_buyer_did;
+  const disputeType = args.p_dispute_type;
+  const disputeNumber = args.p_dispute_number;
+  const windowHours = args.p_window_hours;
+
+  const validTypes = [
+    'quality',
+    'non_receipt',
+    'logistics',
+    'change_of_mind',
+    'other',
+  ];
+  if (
+    !orderId ||
+    !buyerDid ||
+    String(buyerDid).trim() === '' ||
+    !validTypes.includes(disputeType) ||
+    !args.p_description ||
+    String(args.p_description).trim() === '' ||
+    !disputeNumber ||
+    String(disputeNumber).trim() === '' ||
+    typeof windowHours !== 'number' ||
+    !Number.isInteger(windowHours) ||
+    windowHours <= 0 ||
+    !args.p_vendor_due_at
+  ) {
+    return {
+      data: null,
+      error: { code: 'RK400', message: 'dispute arguments are incomplete' },
+    };
+  }
+
+  const order = state.orders.find(row => row.id === orderId);
+  if (!order) {
+    return { data: null, error: { code: 'RK404', message: `order ${orderId} not found` } };
+  }
+  if (order.buyer_did !== buyerDid) {
+    return {
+      data: null,
+      error: {
+        code: 'RK403',
+        message: `only the buyer of order ${orderId} can open a dispute`,
+      },
+    };
+  }
+  if (order.status !== 'delivered' || !order.delivered_at) {
+    return {
+      data: null,
+      error: {
+        code: 'RK409',
+        message: `order ${orderId} is ${order.status}, only a delivered order can be disputed`,
+      },
+    };
+  }
+  const deliveredAt = new Date(order.delivered_at).getTime();
+  if (Date.now() - deliveredAt > windowHours * 60 * 60 * 1000) {
+    return {
+      data: null,
+      error: {
+        code: 'RK409',
+        message: `the dispute window (${windowHours} hours after delivery) has expired`,
+      },
+    };
+  }
+  if (state.disputes.some(row => row.order_id === orderId)) {
+    return {
+      data: null,
+      error: {
+        code: 'RK409',
+        message: `a dispute already exists for order ${orderId}`,
+      },
+    };
+  }
+  const escrow = state.escrows.find(row => row.order_id === orderId);
+  if (!escrow) {
+    return {
+      data: null,
+      error: { code: 'RK404', message: `order ${orderId} has no escrow to freeze` },
+    };
+  }
+  if (escrow.status !== 'held') {
+    return {
+      data: null,
+      error: {
+        code: 'RK409',
+        message: `escrow for order ${orderId} is ${escrow.status}, not held`,
+      },
+    };
+  }
+  // The unique index `disputes_dispute_number_key` (0004's header says the
+  // clash is refused by the index, not by the function body).
+  if (state.disputes.some(row => row.dispute_number === disputeNumber)) {
+    return {
+      data: null,
+      error: {
+        code: '23505',
+        message:
+          'duplicate key value violates unique constraint "disputes_dispute_number_key"',
+      },
+    };
+  }
+
+  // From here the writes happen together, as they do in one transaction.
+  const disputeId = nextId();
+  const now = new Date().toISOString();
+
+  const disputeRow = {
+    id: disputeId,
+    dispute_number: disputeNumber,
+    order_id: orderId,
+    buyer_did: buyerDid,
+    vendor_did: order.vendor_did,
+    dispute_type: disputeType,
+    description: args.p_description,
+    evidence: args.p_evidence ?? {},
+    vendor_response: null,
+    status: 'awaiting_vendor',
+    resolution: null,
+    resolution_reason: null,
+    requires_arbitration: false,
+    opened_at: now,
+    vendor_response_due_at: args.p_vendor_due_at,
+    resolved_at: null,
+  };
+  assertColumns('disputes', disputeRow);
+  state.disputes.push(disputeRow);
+
+  const orderUpdate = { status: 'disputed', escrow_status: 'disputed' };
+  assertColumns('orders', orderUpdate);
+  Object.assign(order, orderUpdate);
+
+  const historyRow = {
+    id: nextId(),
+    order_id: orderId,
+    from_status: 'delivered',
+    to_status: 'disputed',
+    changed_by: buyerDid,
+    reason: `Dispute ${disputeNumber} opened by buyer`,
+    timestamp: now,
+    metadata: { disputeId, disputeType },
+  };
+  assertColumns('order_status_log', historyRow);
+  state.order_status_log.push(historyRow);
+
+  const escrowUpdate = { status: 'disputed', dispute_id: disputeId };
+  assertColumns('escrows', escrowUpdate);
+  Object.assign(escrow, escrowUpdate);
+
+  const escrowLogRow = {
+    id: nextId(),
+    escrow_id: escrow.id,
+    action: 'disputed',
+    reason: `Dispute ${disputeNumber} opened for order ${orderId}`,
+    timestamp: now,
+  };
+  assertColumns('escrow_log', escrowLogRow);
+  if (!state.escrows.some(row => row.id === escrowLogRow.escrow_id)) {
+    return { data: null, error: { code: '23503', message: 'escrow_log.escrow_id foreign key' } };
+  }
+  state.escrow_log.push(escrowLogRow);
+
+  const eventRow = {
+    id: nextId(),
+    dispute_id: disputeId,
+    event_type: 'opened',
+    actor_did: buyerDid,
+    description: 'Dispute opened by buyer',
+    metadata: null,
+    occurred_at: now,
+  };
+  assertColumns('dispute_events', eventRow);
+  if (!state.disputes.some(row => row.id === eventRow.dispute_id)) {
+    return {
+      data: null,
+      error: { code: '23503', message: 'dispute_events.dispute_id foreign key' },
+    };
+  }
+  state.dispute_events.push(eventRow);
+
+  return {
+    data: {
+      result: 'opened',
+      dispute_id: disputeId,
+      dispute_number: disputeNumber,
+      order_id: orderId,
+    },
+    error: null,
+  };
+}
+
+/**
+ * `resolve_dispute_with_escrow`, transcribed from
+ * `supabase/migrations/0003_resolve_dispute_with_escrow.sql`: RK400 on bad
+ * arguments, RK404 for a missing dispute, order or escrow, RK409 for a closed
+ * dispute, a different resolution on a resolved one, an order that is not
+ * `disputed` or a settled escrow, and `already_done` (no writes) for a repeat
+ * call with the same resolution. The six writes happen together.
+ */
+export function resolveDisputeWithEscrow(
+  state: StubState,
+  args: Row,
+  nextId: () => string
+): { data: any; error: any } {
+  const disputeId = args.p_dispute_id;
+  const resolution = args.p_resolution;
+  const reason = args.p_reason;
+  const resolvedBy = args.p_resolved_by;
+
+  if (
+    !disputeId ||
+    !['full_refund', 'partial_refund', 'no_refund', 'vendor_wins'].includes(
+      resolution
+    ) ||
+    !reason ||
+    String(reason).trim() === '' ||
+    !resolvedBy ||
+    String(resolvedBy).trim() === ''
+  ) {
+    return {
+      data: null,
+      error: { code: 'RK400', message: 'dispute id, resolution, reason and resolver are required' },
+    };
+  }
+
+  const dispute = state.disputes.find(row => row.id === disputeId);
+  if (!dispute) {
+    return {
+      data: null,
+      error: { code: 'RK404', message: `dispute ${disputeId} not found` },
+    };
+  }
+  if (dispute.status === 'resolved') {
+    if (dispute.resolution === resolution) {
+      return {
+        data: { result: 'already_done', dispute_id: disputeId },
+        error: null,
+      };
+    }
+    return {
+      data: null,
+      error: {
+        code: 'RK409',
+        message: `dispute ${disputeId} is already resolved as ${dispute.resolution}`,
+      },
+    };
+  }
+  if (dispute.status === 'closed') {
+    return {
+      data: null,
+      error: { code: 'RK409', message: `dispute ${disputeId} is closed` },
+    };
+  }
+  if (!dispute.order_id) {
+    return {
+      data: null,
+      error: { code: 'RK404', message: `dispute ${disputeId} has no order` },
+    };
+  }
+
+  const order = state.orders.find(row => row.id === dispute.order_id);
+  if (!order) {
+    return {
+      data: null,
+      error: { code: 'RK404', message: `order ${dispute.order_id} not found` },
+    };
+  }
+  if (order.status !== 'disputed') {
+    return {
+      data: null,
+      error: {
+        code: 'RK409',
+        message: `order ${order.id} is ${order.status}, not disputed`,
+      },
+    };
+  }
+
+  const escrow = state.escrows.find(row => row.order_id === order.id);
+  if (!escrow) {
+    return {
+      data: null,
+      error: { code: 'RK404', message: `order ${order.id} has no escrow to settle` },
+    };
+  }
+  if (escrow.status === 'released' || escrow.status === 'refunded') {
+    return {
+      data: null,
+      error: {
+        code: 'RK409',
+        message: `escrow for order ${order.id} is already ${escrow.status}`,
+      },
+    };
+  }
+
+  const refund = resolution === 'full_refund' || resolution === 'partial_refund';
+  const newStatus = refund ? 'refunded' : 'completed';
+  const newEscrow = refund ? 'refunded' : 'released';
+  const now = new Date().toISOString();
+
+  const disputeUpdate = {
+    status: 'resolved',
+    resolution,
+    resolution_reason: reason,
+    resolved_at: now,
+  };
+  assertColumns('disputes', disputeUpdate);
+  Object.assign(dispute, disputeUpdate);
+
+  const eventRow = {
+    id: nextId(),
+    dispute_id: disputeId,
+    event_type: 'resolved',
+    actor_did: resolvedBy,
+    description:
+      `Resolved: ${resolution}` +
+      (resolution === 'partial_refund'
+        ? '. Partial refund flagged: requires manual payout split calculation'
+        : ''),
+    metadata:
+      resolution === 'partial_refund'
+        ? { resolution, manual_split_required: true }
+        : { resolution },
+    occurred_at: now,
+  };
+  assertColumns('dispute_events', eventRow);
+  state.dispute_events.push(eventRow);
+
+  const escrowUpdate = {
+    status: newEscrow,
+    refunded_at: refund ? now : escrow.refunded_at ?? null,
+    released_at: refund ? escrow.released_at ?? null : now,
+  };
+  assertColumns('escrows', escrowUpdate);
+  Object.assign(escrow, escrowUpdate);
+
+  const escrowLogRow = {
+    id: nextId(),
+    escrow_id: escrow.id,
+    action: newEscrow,
+    reason: `Dispute ${dispute.dispute_number} resolved: ${resolution}`,
+    timestamp: now,
+  };
+  assertColumns('escrow_log', escrowLogRow);
+  state.escrow_log.push(escrowLogRow);
+
+  const orderUpdate = {
+    status: newStatus,
+    escrow_status: newEscrow,
+    completed_at:
+      newStatus === 'completed' ? now : order.completed_at ?? null,
+  };
+  assertColumns('orders', orderUpdate);
+  Object.assign(order, orderUpdate);
+
+  const historyRow = {
+    id: nextId(),
+    order_id: order.id,
+    from_status: 'disputed',
+    to_status: newStatus,
+    changed_by: resolvedBy,
+    reason: `Dispute ${dispute.dispute_number} resolved: ${resolution}`,
+    timestamp: now,
+    metadata: { disputeId, resolution },
+  };
+  assertColumns('order_status_log', historyRow);
+  state.order_status_log.push(historyRow);
+
+  return {
+    data: {
+      result: 'resolved',
+      dispute_id: disputeId,
+      order_id: order.id,
+      order_status: newStatus,
+      escrow_status: newEscrow,
+    },
+    error: null,
   };
 }

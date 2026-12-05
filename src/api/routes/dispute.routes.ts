@@ -8,7 +8,7 @@ import { z } from 'zod';
 import { DisputeService } from '../../core/layer4-trust/dispute.service';
 import { authenticate } from '../middleware/auth.middleware';
 import { validateBody } from '../middleware/validation.middleware';
-import { ApiError, ErrorCode } from '../core/errors';
+import { ApiError, ErrorCode, toDisputeApiError } from '../core/errors';
 import { getUserDid } from '../core/utils';
 
 const router = Router();
@@ -97,7 +97,10 @@ router.post(
         data: dispute,
       });
     } catch (error) {
-      next(error);
+      // D70: RK403 (not the buyer), RK404 (no order) and RK409 (not
+      // delivered, past the window, already disputed, escrow not held) are
+      // client errors, not 500s.
+      next(toDisputeApiError(error));
     }
   }
 );
@@ -199,7 +202,9 @@ router.post(
         data: dispute,
       });
     } catch (error) {
-      next(error);
+      // D70: the vendor's response is stored, then automatic resolution runs;
+      // if the resolve function refuses the state that is a 409, not a 500.
+      next(toDisputeApiError(error));
     }
   }
 );
