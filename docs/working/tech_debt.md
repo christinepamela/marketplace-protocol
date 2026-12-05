@@ -58,6 +58,7 @@ B = broken but shipped. D = deferred or partial. R = roadmap, not v1.
 | B54 | Both Next apps run `next@14.2.15`, which npm reports as vulnerable | Medium, before any public deploy |
 | B55 | About 22 tables have row-level security switched off (including `api_keys`, `disputes`, `bitcoin_vendor_payouts`, `treasury_movements`) | High, before any public deploy |
 | B57 | The logistics portal gate checks identity `type = kyc` only, not `verification_status` (both providers are `kyc` with `pending`) | Medium, decision needed (Pam) |
+| B58 | `getUserDid` (shared helper) refuses a real login token: the token carries the DID in `sub`, the helper reads only `did` | High, before real users; decision needed (Pam) |
 | D5 | No HS code on products | Medium-High |
 | D6 | Currency layer absent | Medium |
 | D7 | Provider rating field exists but isn't populated | Medium |
@@ -107,6 +108,7 @@ B = broken but shipped. D = deferred or partial. R = roadmap, not v1.
 | D76 | `addProofOfDelivery` takes no caller, so B56's provider check does not cover it | Medium, before any proof-of-delivery route exists |
 | D77 | Every status change rewrites the order's timestamps through a JS Date and loses microseconds | Low |
 | D78 | The delivery scan walks a `paid` order in three separate writes (a failure on step 2 or 3 leaves it half-way) | Low-Medium |
+| D79 | Vendor response and escalation to arbitration are still separate, partly unchecked writes | Medium |
 | D72 | The database holds test data: inventory, backup and cleanup before real funds | High, before real funds |
 | D73 | The database schema is not in the repo (no SQL files; functions exist only in Supabase) | Medium-High |
 | R1 | Provider pitches sellers (Scenario 4) | Roadmap |
@@ -618,7 +620,7 @@ D40 (link a quote to the RFQ it answers with `quote_request_id`) fixes the first
 ### D60. Rebuild disputes to the confirmed model
 **What:** Build the dispute model in `docs/architecture/payments_and_fees.md` (confirmed S44): a closed list of grounds (not shipped, not delivered, not as agreed, wrong quantity, damaged in transit); a seller-chosen window of 7, 14 or 30 days after delivery (default 7) saved on the order at checkout; objective grounds decided automatically from tracking; subjective grounds ruled by the marketplace; a 5-day seller response time; a marketplace may not rule on its own orders; each ruling saved with its reason; automatic payout (split, fees taken) after a 24-hour hold (a setting); a public ruling log and a track record per marketplace.
 **Where:** `src/core/layer4-trust/dispute.service.ts`, `src/api/routes/dispute.routes.ts`, `escrow.service.ts`, `layer2-transaction/types.ts`, `src/api/scheduler.ts`.
-**Fix:** In stages after B31 to B34, which it builds on. It includes D56 (disputes before delivery for non-performance). Also decided (S44): rulings that are large (order of USD 5,000 or more, a governance setting) or overridden by the protocol wait 24 hours before payout, smaller ones release at once; the grace period for "not shipped" and "not delivered" is automatic 3 days, and the seller can request an extension that the buyer must approve extensions are capped at 30 days in total. Anonymous parties: automatic rules only, no person rules. Long-term aim: 99% of disputes automatic, with rules extended from recorded rulings and changed only through governance.
+**Fix:** In stages after B31 to B34, which it builds on. It includes D56 (disputes before delivery for non-performance). Also decided (S44): rulings that are large (order of USD 5,000 or more, a governance setting) or overridden by the protocol wait 24 hours before payout, smaller ones release at once; the grace period for "not shipped" and "not delivered" is automatic 3 days, and the seller can request an extension that the buyer must approve extensions are capped at 30 days in total. Anonymous parties: automatic rules only, no person rules. Long-term aim: 99% of disputes automatic, with rules extended from recorded rulings and changed only through governance. **Note after D70 (S45):** the resolve function settles the escrow in the same transaction as the ruling, so the 24-hour wait has no gap to sit in. It needs either a deferred-settlement mode in the SQL function or a scheduler that calls resolve 24 hours later. Decide that inside D60; D70 deliberately left it out.
 **Priority:** High.
 
 ### D61. Sample approval record linked to bulk orders
@@ -800,6 +802,18 @@ US eliminating $800 de minimis for some corridors. Surface "expect duties" warni
 **Where:** `src/core/layer3-logistics/tracking.service.ts` (`handleDelivery`).
 **Fix:** park it. If it matters, a fourth database function in the style of 0001, 0003 and 0004 (Pam's decision, one item at a time).
 **Priority:** Low-Medium.
+
+### B58. `getUserDid` refuses a real login token
+**What:** the login route signs the access token with `sub` (the identity's DID), `type`, `clientId`, `tokenType` and `permissions`, and no `did`. The shared helper `getUserDid` in `src/api/core/utils.ts` reads only `req.user.did`, so a token exactly as login issues it gets 401 "User DID not found". Routes using that helper: disputes, governance and ratings. Orders, logistics and bitcoin each have their own copy that reads `did || sub`, so they work. It has not shown because the route test scripts sign a `did` claim themselves. Found by the agent in D70, S45; the check of all five `jwt.sign` sites and the callers is in its report. A test pins the 401 so the day it changes the test goes red.
+**Where:** `src/api/core/utils.ts` (`getUserDid`), `src/api/routes/identity.routes.ts` (the four `jwt.sign` calls, plus the refresh path).
+**Fix (recommended, Pam to confirm):** one line: `return req.user?.did ?? req.user?.sub` with the existing 401 when both are missing. It matches what the other three route files already assume, needs no token reissue, and `sub` is the DID (`identity.routes.ts` signs `sub: identity.did`). The alternative, adding a `did` claim at the issuer, is more correct but touches login and refresh. Send as its own commit, with a test that a token with only `sub` is accepted and one with neither is refused. Also decide whether the other three local copies should be replaced by the shared helper (low priority).
+**Priority:** High, before real users.
+
+### D79. Vendor response and escalation are still separate writes
+**What:** left as they were by D70. `submitVendorResponse` writes the response, then the `vendor_responded` event, then runs auto-resolution: three steps, so a failure part-way leaves a stored response without its event or without a resolution. `escalateToArbitration` updates the dispute row to `arbitration` and ignores that update's error, so the `escalated` event is the reliable record and the row may not agree. D70 covers opening and resolving only.
+**Where:** `src/core/layer4-trust/dispute.service.ts` (`submitVendorResponse`, `escalateToArbitration`).
+**Fix:** at least check the update error in `escalateToArbitration` (class A, small). Make the vendor response one database function in the style of 0001, 0003 and 0004 if Pam wants it; fold it into D60 if D60 rebuilds the flow first.
+**Priority:** Medium.
 
 ### B57. The logistics portal gate checks `type`, not `verification_status`
 **What:** B56 lets a provider act when its identity `type` is `kyc`. A live read on 5 Dec 2026 shows both provider identities are `kyc` with `verification_status = pending`. So "KYC" currently means the identity chose the KYC route, not that it passed. Does the portal need `verified`? Not asked of the agent; it is Pam's call because it can lock real providers out.
