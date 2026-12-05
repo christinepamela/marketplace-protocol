@@ -17,6 +17,17 @@ import { VALID_STATE_TRANSITIONS } from '../layer2-transaction/types';
 import type { OrderStatus } from '../layer2-transaction/types';
 
 /**
+ * Why each step the delivery scan takes is recorded in
+ * `order_status_log.reason`. Which steps are taken is decided in
+ * `handleDelivery` (D68 for confirmed/processing/shipped, D74 for paid).
+ */
+const DELIVERY_SCAN_REASON: Partial<Record<OrderStatus, string>> = {
+  confirmed: 'Delivery scan: order confirmed by logistics',
+  shipped: 'Delivery scan: shipment in transit',
+  delivered: 'Delivery scan: shipment delivered',
+};
+
+/**
  * The caller may not do this to this shipment (B56). The logistics routes
  * map it to 403; the check itself lives in the service so no other caller
  * can skip it.
@@ -495,10 +506,20 @@ export class ShipmentService {
    * D68: the order moves through the state machine, not around it. A
    * shipment can reach `delivered` before the vendor advanced the order, so
    * an order still at `confirmed` or `processing` steps through `shipped`
-   * first and both changes are logged. If the order cannot reach
-   * `delivered` from where it is (for example `paid`, or already past
-   * delivery at `completed`), the status is left alone with a warning; the
-   * shipment's own delivery record is already written by the caller.
+   * first and both changes are logged.
+   *
+   * D74: a `paid` order - the buyer paid, the vendor never confirmed or
+   * shipped it - is walked all the way through `confirmed`, `shipped` and
+   * `delivered`. Only logistics can prove delivery, and delivery is what a
+   * dispute needs, so the order must not stay `paid` while its shipment is
+   * delivered. Orders that were never paid (`draft`, `payment_pending`,
+   * `payment_failed`) and orders already past or outside the path
+   * (`cancelled`, `refunded`, `disputed`, `completed`) keep their status
+   * with a warning. The shipment's own delivery record is written by the
+   * caller before this runs, so it survives every refused case.
+   *
+   * The walk changes the status, not the money state: `payment_status` and
+   * `escrow_status` are written back with the values that were read.
    */
   private async handleDelivery(shipment: Shipment): Promise<void> {
     const orderService = new OrderService(this.supabase);
@@ -516,10 +537,15 @@ export class ShipmentService {
       return;
     }
 
+    // D74: a `paid` order has to reach `delivered`, and `paid` only goes to
+    // `confirmed`, so it needs all three steps. The loop below checks each
+    // one against the table; none of them needs the table widened.
     const steps: OrderStatus[] =
-      order.status === 'confirmed' || order.status === 'processing'
-        ? ['shipped', 'delivered']
-        : ['delivered'];
+      order.status === 'paid'
+        ? ['confirmed', 'shipped', 'delivered']
+        : order.status === 'confirmed' || order.status === 'processing'
+          ? ['shipped', 'delivered']
+          : ['delivered'];
 
     let current: OrderStatus = order.status;
     for (const next of steps) {
@@ -538,10 +564,7 @@ export class ShipmentService {
         orderId: shipment.order_id,
         newStatus: next,
         changedBy: 'system:tracking',
-        reason:
-          next === 'shipped'
-            ? 'Delivery scan: shipment in transit'
-            : 'Delivery scan: shipment delivered',
+        reason: DELIVERY_SCAN_REASON[next],
         metadata: { shipmentId: shipment.id },
       });
       current = next;

@@ -7,11 +7,19 @@
  * `confirmed` or `processing`, so the write could also jump the order past
  * steps it never recorded.
  *
- * Now the scan goes through `OrderService.updateStatus` with the actor
+ * D68 made the scan go through `OrderService.updateStatus` with the actor
  * `system:tracking`: `confirmed` and `processing` step through `shipped` to
- * `delivered` (both logged), `shipped` logs one change, and an order that
- * cannot reach `delivered` is left alone with a warning while the shipment's
- * own delivery record stays as written.
+ * `delivered` (both logged), and `shipped` logs one change.
+ *
+ * D74: logistics is the only party that can prove delivery, and a buyer can
+ * only open a dispute once the order is `delivered`, so a `paid` order - the
+ * buyer paid, the vendor never confirmed or shipped - is walked through
+ * `confirmed`, `shipped` and `delivered`, all three rows logged as
+ * `system:tracking`. Orders that were never paid (`draft`, `payment_pending`,
+ * `payment_failed`) and orders outside the path (`cancelled`, `refunded`,
+ * `disputed`, `completed`) keep their status with a warning, and the
+ * shipment's own delivery record stays as written. The walk does not touch
+ * the money state: `payment_status` and `escrow_status` keep their values.
  *
  * What this proves: which order transitions are attempted, what is logged, and
  * that the order is untouched when the state machine refuses. What it does not
@@ -37,6 +45,7 @@ import {
   STUB_PROVIDER_DID,
   type Row,
 } from '../../layer2-transaction/__fixtures__/fake-supabase';
+import type { OrderStatus } from '../../layer2-transaction/types';
 
 const ACTOR = 'system:tracking';
 
@@ -61,7 +70,7 @@ function transitions(state: ReturnType<typeof makeState>): string[][] {
   ]);
 }
 
-describe('D68 a delivery scan moves the order through updateStatus', () => {
+describe('D68/D74 a delivery scan moves the order through updateStatus', () => {
   let warn: jest.SpyInstance;
 
   beforeEach(() => {
@@ -122,23 +131,103 @@ describe('D68 a delivery scan moves the order through updateStatus', () => {
     expect(state.orders[0].status).toBe('delivered');
   });
 
-  it('leaves a paid order alone, warns, and keeps the shipment delivery', async () => {
-    const state = makeState('paid');
+  it('walks a paid order through confirmed, shipped and delivered, all three logged (D74)', async () => {
+    const paidAt = '2026-11-21T00:00:00.000Z';
+    const state = makeState('paid', {
+      payment_status: 'completed',
+      escrow_status: 'held',
+      paid_at: paidAt,
+    });
     state.shipments.push(makeShipment());
 
     await scanDelivered(state);
 
-    expect(state.order_status_log).toHaveLength(0);
-    expect(state.orders[0].status).toBe('paid');
-    expect(state.orders[0].delivered_at).toBeNull();
-    expect(state.orders[0].shipped_at).toBeNull();
+    expect(transitions(state)).toEqual([
+      ['paid', 'confirmed'],
+      ['confirmed', 'shipped'],
+      ['shipped', 'delivered'],
+    ]);
+    expect(state.order_status_log.map((row: Row) => row.changed_by)).toEqual([
+      ACTOR,
+      ACTOR,
+      ACTOR,
+    ]);
+    expect(state.order_status_log.map((row: Row) => row.reason)).toEqual([
+      'Delivery scan: order confirmed by logistics',
+      'Delivery scan: shipment in transit',
+      'Delivery scan: shipment delivered',
+    ]);
+    expect(state.orders[0].status).toBe('delivered');
+    expect(state.orders[0].shipped_at).toBeTruthy();
+    expect(state.orders[0].delivered_at).toBeTruthy();
+    expect(warn).not.toHaveBeenCalled();
 
-    expect(warn).toHaveBeenCalledTimes(1);
-    expect(String(warn.mock.calls[0][0])).toContain('paid');
+    // The walk changes the status, not the money state.
+    expect(state.orders[0].payment_status).toBe('completed');
+    expect(state.orders[0].escrow_status).toBe('held');
+    // `updateStatus` reads `paid_at` as a Date and writes it back: it must be
+    // the same instant, not the time of the scan.
+    expect(new Date(state.orders[0].paid_at).toISOString()).toBe(paidAt);
 
+    // The shipment's own delivery record is still written.
     expect(state.shipments[0].status).toBe('delivered');
-    expect(state.tracking_events).toHaveLength(1);
+    expect(
+      state.tracking_events.filter((row: Row) => row.status === 'delivered')
+    ).toHaveLength(1);
   });
+
+  it('walks a paid order the same way from addProofOfDelivery', async () => {
+    const state = makeState('paid', {
+      payment_status: 'completed',
+      escrow_status: 'held',
+      paid_at: '2026-11-21T00:00:00.000Z',
+    });
+    state.shipments.push(makeShipment());
+    const service = new ShipmentService(createStubClient(state));
+
+    await service.addProofOfDelivery(SHIPMENT, Buffer.from('signed pod'));
+
+    expect(transitions(state)).toEqual([
+      ['paid', 'confirmed'],
+      ['confirmed', 'shipped'],
+      ['shipped', 'delivered'],
+    ]);
+    expect(state.order_status_log.map((row: Row) => row.changed_by)).toEqual([
+      ACTOR,
+      ACTOR,
+      ACTOR,
+    ]);
+    expect(state.orders[0].status).toBe('delivered');
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    'draft',
+    'payment_pending',
+    'payment_failed',
+    'cancelled',
+    'refunded',
+    'disputed',
+  ] as OrderStatus[])(
+    'leaves a %s order alone: D74 only walks an order that was paid',
+    async status => {
+      const state = makeState(status);
+      state.shipments.push(makeShipment());
+
+      await scanDelivered(state);
+
+      expect(state.order_status_log).toHaveLength(0);
+      expect(state.orders[0].status).toBe(status);
+      expect(state.orders[0].shipped_at).toBeNull();
+      expect(state.orders[0].delivered_at).toBeNull();
+
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(String(warn.mock.calls[0][0])).toContain(status);
+
+      expect(state.shipments[0].status).toBe('delivered');
+      expect(state.tracking_events).toHaveLength(1);
+    }
+  );
 
   it('leaves a completed order alone and does not move it back to delivered', async () => {
     const state = makeState('completed');
