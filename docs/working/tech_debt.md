@@ -57,6 +57,7 @@ B = broken but shipped. D = deferred or partial. R = roadmap, not v1.
 | B53 | The Next apps do not install reproducibly from a fresh clone (undeclared SDK dependency, unbuilt SDK dist, two lockfiles) | Medium |
 | B54 | Both Next apps run `next@14.2.15`, which npm reports as vulnerable | Medium, before any public deploy |
 | B55 | About 22 tables have row-level security switched off (including `api_keys`, `disputes`, `bitcoin_vendor_payouts`, `treasury_movements`) | High, before any public deploy |
+| B57 | The logistics portal gate checks identity `type = kyc` only, not `verification_status` (both providers are `kyc` with `pending`) | Medium, decision needed (Pam) |
 | D5 | No HS code on products | Medium-High |
 | D6 | Currency layer absent | Medium |
 | D7 | Provider rating field exists but isn't populated | Medium |
@@ -104,6 +105,9 @@ B = broken but shipped. D = deferred or partial. R = roadmap, not v1.
 | D66 | Order timeline shows the raw `changed_by` string | Low |
 | D70 | The dispute service writes order status directly (no state machine, no history) | Medium-High |
 | D75 | Completing an order and releasing its escrow are two separate steps in `POST /orders/:id/complete` | Medium-High, before real funds |
+| D76 | `addProofOfDelivery` takes no caller, so B56's provider check does not cover it | Medium, before any proof-of-delivery route exists |
+| D77 | Every status change rewrites the order's timestamps through a JS Date and loses microseconds | Low |
+| D78 | The delivery scan walks a `paid` order in three separate writes (a failure on step 2 or 3 leaves it half-way) | Low-Medium |
 | D72 | The database holds test data: inventory, backup and cleanup before real funds | High, before real funds |
 | D73 | The database schema is not in the repo (no SQL files; functions exist only in Supabase) | Medium-High |
 | R1 | Provider pitches sellers (Scenario 4) | Roadmap |
@@ -787,6 +791,30 @@ US eliminating $800 de minimis for some corridors. Surface "expect duties" warni
 **Where:** `src/api/routes/order.routes.ts` (`POST /:id/complete`), `src/core/layer2-transaction/order.service.ts` (`completeOrder`), `escrow.service.ts` (`releaseEscrow`, `processAutoReleases`), `src/api/scheduler.ts` (line 129).
 **Fix (proposed):** a third kind of database function in the same style as D71 and D70 (one transaction: order, escrow, `escrow_log`, `order_status_log`), called with `supabase.rpc`, used by both the buyer's completion and the automatic release. Needs Pam's decision first because it is the normal release path and B33 (when the hold ends) sits next to it. Not on the agent's list.
 **Priority:** Medium-High, before real funds. Related: D71, D70, B33.
+
+### D76. `addProofOfDelivery` takes no caller
+**What:** `ShipmentService.addProofOfDelivery` also reaches `handleDelivery`, and after D74 that walks a `paid` order three steps. It takes no caller, so B56's provider check does not cover it. No route calls it today (only `scripts/test-layer3.ts:377` and the D68/D74 test), so it is not reachable over HTTP. Found by the agent in S45, accepted by Claude.
+**Where:** `src/core/layer3-logistics/tracking.service.ts` (`addProofOfDelivery`), `scripts/test-layer3.ts`.
+**Fix:** `addProofOfDelivery(id, proof, actor: ShipmentActor)` with the same `assertProviderMayUpdate` call as `updateStatus`; update the three call sites; tests like B56's. Normal stage-2 work for the agent, and it must be done before anyone adds a proof-of-delivery route.
+**Priority:** Medium.
+
+### D77. Status changes lose timestamp microseconds
+**What:** `OrderService.updateStatus` reads each timestamp (`paid_at`, `shipped_at` and so on) as a JS `Date` and writes it back, so a value stored with microseconds loses them on any status change. Reasoned from the code, not seen in data. D74 is the first path where a paid order goes through it three times. Only matters if something compares those timestamps exactly (for example escrow release times against `paid_at`).
+**Where:** `src/core/layer2-transaction/order.service.ts` (`updateStatus`, `updateOrderInDb`).
+**Fix:** write only the columns that change. Look at it together with D70 and D75, which touch the same code.
+**Priority:** Low.
+
+### D78. The delivery scan is not atomic
+**What:** since D74, `handleDelivery` moves a `paid` order through three `updateStatus` calls, each its own write. If step 2 or 3 fails, the order stays at `confirmed` or `shipped` with a delivered shipment, and a rescan then continues from there (the loop starts from the current status), so it self-heals on the next scan. Same pattern as D70 and D75; the stub has no transactions, so the race with a vendor's own status change is only reasoned about.
+**Where:** `src/core/layer3-logistics/tracking.service.ts` (`handleDelivery`).
+**Fix:** park it. If it matters, a fourth database function in the style of 0001, 0003 and 0004 (Pam's decision, one item at a time).
+**Priority:** Low-Medium.
+
+### B57. The logistics portal gate checks `type`, not `verification_status`
+**What:** B56 lets a provider act when its identity `type` is `kyc`. A live read on 5 Dec 2026 shows both provider identities are `kyc` with `verification_status = pending`. So "KYC" currently means the identity chose the KYC route, not that it passed. Does the portal need `verified`? Not asked of the agent; it is Pam's call because it can lock real providers out.
+**Where:** `src/core/layer3-logistics/tracking.service.ts` (`assertProviderMayUpdate`), the token's `type`, `identities.verification_status`.
+**Fix (after Pam decides):** either leave it (type only, as decided for B56) or also require `verified`, with the providers verified first. Test data stays usable if the answer is "type only".
+**Priority:** Medium, before real funds.
 
 ### D72. Full Supabase database cleanup: test data, hardening and baseline, before real funds
 **What:** All current data is assumed to be test data. Pam confirms before anything is deleted. It includes the test order `f0215cb7-3349-40c2-aab8-1631ef0a4e25` and its empty-amount escrow row (B52), which stays until B52 and D71 are fixed and the D71 function has been tested on it. The statistics Pam pasted (`pg_stat_user_tables.n_live_tup`) show 0 rows for every table, yet `escrows` has a row: those numbers are stale, so the inventory must use exact `count(*)`. **Exact counts (Pam, 3 Dec 2026):** api_keys 1, arbitrators 0, bitcoin_payment_addresses 1, bitcoin_vendor_payouts 0, dispute_events 0, disputes 0, escrow_log 0, escrows 1, fee_distributions 0, governance_actions 12, governance_approvals 35, governance_proposals 23, governance_signers 3, historical_rates 3, identities 5, identity_status_log 0, logistics_performance 0, logistics_providers 2, milestones 0, order_status_log 9, orders 9, payments 0, product_index 6, product_inquiries 0, product_views 0, products 8, protocol_parameters 7, provider_favorites 0, quote_requests 12, ratings 0, refunds 0, reputation_proofs 0, reputations 5, sanctions_checks 3, sanctions_list 9, shipments 0, shipping_quotes 10, tax_rates 1, tracking_events 0, treasury_movements 6, verification_records 0. **Open for Pam:** the keep-list per table group. Likely keep (reference data or access): api_keys, protocol_parameters, sanctions_list, tax_rates, historical_rates, logistics_providers, governance_signers.
