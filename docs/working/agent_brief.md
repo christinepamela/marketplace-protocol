@@ -68,7 +68,7 @@ Rangkai is an open protocol for cross-border small-business B2B trade: federated
 |---|---|---|
 | 1 | Pam names the item. You propose a patch. | B37, B39 |
 | 2 | Same, and you also update `tech_debt.md` and the archive in the patch | Start here once an item at Level 1 has passed review |
-| 3 | You may choose a low-risk item yourself, from the pre-approved list only (stage 2, granted by Pam 26 Nov S44) | **Pre-approved list: B39, D39 (quote service only), D48, D68, D69** (B46, B17, B44, D57 and B51 are done). Added by Pam, S45. Pam approved this list on 26 Nov S44 from the triage (`docs/working/triage.md`); it grows only when Pam adds to it |
+| 3 | You may choose a low-risk item yourself, from the pre-approved list only (stage 2, granted by Pam 26 Nov S44) | **Pre-approved list: B39, D39 (quote service only), D48** (B46, B17, B44, D57, B51, D68 and D69 are done; B56 and D74 were assigned one at a time by Pam, S45). Added by Pam, S45. Pam approved this list on 26 Nov S44 from the triage (`docs/working/triage.md`); it grows only when Pam adds to it |
 | Human decision first | Do not start without Pam | B26 to B28, B31 to B35, **B42, B43, B45 and B47** (reputation design: decided in principle S44; Pam and Claude split it into branches before an agent starts), B50 (scheduler shutdown), B52, D70 and D71 (named exception below), D58, D59, D60, D62, D63, anything touching a key, a payout or the council |
 
 Anything not listed: ask.
@@ -77,7 +77,7 @@ Anything not listed: ask.
 
 An exception lets the agent build one named item from the "Human decision first" row, after Pam has recorded the decision in the item. It does not move the agent up a stage and does not touch the "Never, at any stage" list: the agent still never moves money, uses a service key, writes to the live database, merges or pushes. Pam names the item; the agent does not pick it.
 
-- **S45: B52, D71 and D70** (status, escrow and payment code near money; the decisions are written into the three items in `tech_debt.md`). These are done with database functions: Claude drafts the SQL, Pam runs it on the test data, and only then does the agent build the code that calls it (`supabase.rpc`), with tests that stub `rpc`. The agent never writes SQL to the live database and never uses a service key; the SQL is committed under `supabase/migrations/`. Claude reads every line of the patches and Pam approves each one. Order of work, assigned by Pam: the SQL first, then B52 and D71 together, then D70. D68 and D69 are ordinary approved items and can run meanwhile.
+- **S45: B52, D71 and D70** (status, escrow and payment code near money; the decisions are written into the three items in `tech_debt.md`). These are done with database functions: Claude drafts the SQL, Pam runs it on the test data, and only then does the agent build the code that calls it (`supabase.rpc`), with tests that stub `rpc`. The agent never writes SQL to the live database and never uses a service key; the SQL is committed under `supabase/migrations/`. Claude reads every line of the patches and Pam approves each one. Order of work, assigned by Pam: the SQL first, then B52 and D71 together, then D70. D68 and D69 were ordinary approved items and are done (S45).
 
 ## Worked example: B30 (search text in the filter string)
 
@@ -168,8 +168,12 @@ Pam can move the agent down or up at any time.
 | B44 | Yes | Merged after review; 13 tests in the file, new test fails before the fix |
 | D57 | No | Code accepted and merged as is. Stub columns taken from code without asking first (disclosed; they matched); "Last updated" line not updated; second commit had no item id or `Co-authored-by` |
 | B51 | Yes (Claude's recommendation; Pam decides) | Reviewed S45: both apps installed and tested from a clean clone, logistics from its own lockfile as well; lockfile diff checked (no entry removed, two patch bumps). Optional nits: the tsc baselines depend on a built SDK (now written into the brief); a blank line in the archive entry |
+| D71 + B52 | Yes (Claude's recommendation; Pam decides) | Named exception, S45: 9 new tests, 8 fail on the old code; Claude's three deliberate breakages each caught; live smoke test by Pam passed |
+| D68 | Yes (Claude's recommendation; Pam decides) | Merged S45: 10 tests, 9 fail on the old body; four deliberate breakages caught; all three judgment calls accepted |
+| D69 | Yes (Claude's recommendation; Pam decides) | Reviewed S45: the test passes on the old code too (disclosed by the agent; callers read, not executed). **Not on main when first reported merged**: the docs half landed without the code; fixed by cherry-pick (a process slip on Claude's and Pam's side, not the agent's) |
+| B56 | Yes (Claude's recommendation; Pam decides) | Reviewed S45: 20 + 5 tests, four deliberate breakages caught; asked questions answered with route-level tests; three decisions flagged |
 
-Clean patches in a row: 1 (B51, at stage 2). D57 was not clean and reset the count; before it there were 7 in a row (B38 to B44). **Pam's decision (S45):** Pollen stays at stage 2 despite the missed rules, with the added instructions above; if the column check is skipped again, it moves down. Next for Pollen: B39, D39 (`quote.service.ts` only, typed error classes mapped to 409/400) and D48 (`requestWithMeta()`). The next step up needs 5 clean patches in a row at stage 2, and CI.
+Clean patches in a row: 5 once D69 and B56 are merged (B51, D71 + B52, D68, D69, B56, all at stage 2; each is Claude's recommendation and Pam decides). D57 was not clean and reset the count; before it there were 7 in a row (B38 to B44). **Pam's decision (S45):** Pollen stays at stage 2 despite the missed rules, with the added instructions above; if the column check is skipped again, it moves down. Next for Pollen: B39, D39 (`quote.service.ts` only, typed error classes mapped to 409/400) and D48 (`requestWithMeta()`). The next step up needs 5 clean patches in a row at stage 2, and CI. The five are reached with B56; CI is still missing, so there is no step up yet.
 
 ## Open items for this brief
 
