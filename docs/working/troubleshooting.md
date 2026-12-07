@@ -1,6 +1,6 @@
 # Troubleshooting Reference
 
-**Last updated:** 2026-11-11 (Session 43)
+**Last updated:** 2026-12-05 (Session 45)
 Companion docs: `operations.md`, `tech_debt.md`, `../archive/tech_debt_archive.md`, `session_template.md`, `../architecture/logistics.md`
 
 ---
@@ -288,6 +288,26 @@ proves nothing about types.
 *Source: S40. Related: B23, B18.*
 
 ---
+
+## Database and tokens
+
+### T27. A Supabase SQL result looks short, or a query fails with `column "table_name" does not exist`
+**Symptom:** a catalogue query shows exactly 100 rows, or `order by` fails on an alias.
+**Cause:** the SQL editor adds `limit 100` unless "No limit" is chosen, so long results are cut (S45: a 52-row constraints read was mistaken for "no primary key"). Separately, Postgres accepts an output alias in `ORDER BY` only as a bare name: `order by table_name::text` fails when `table_name` is an alias.
+**Fix:** choose "No limit" for catalogue reads, and check the row count against what you expect. Write `order by conrelid::regclass::text` (the expression), not the alias with a cast. Save nothing in the dashboard: the reads go into `supabase/introspection/` (D73).
+*Source: S45.*
+
+### T28. `42501: permission denied to change default privileges`
+**Symptom:** `alter default privileges for role supabase_admin ...` is refused in the SQL editor.
+**Cause:** `postgres` is not allowed to change another role's defaults. 24 defaults owned by `supabase_admin` remain for `anon` and `authenticated`.
+**Fix:** none needed and none wanted. They apply only to objects `supabase_admin` itself creates; the editor creates objects as `postgres`, whose defaults 0002 locked. Do not `grant supabase_admin to postgres`. See B55.
+*Source: S45.*
+
+### T29. A route returns 401 "User DID not found" with a real login token
+**Symptom:** disputes, governance and rating routes refuse a token the login just issued, while orders, logistics and bitcoin work.
+**Cause:** login signs the DID in `sub`; the shared `getUserDid` reads only `did`. The route test scripts sign a `did` claim themselves, so tests pass (B58).
+**Fix:** B58 (add `did` at the sign sites). Until then use a token that carries `did` for those routes.
+*Source: S45.*
 
 ## Working-session mechanics
 

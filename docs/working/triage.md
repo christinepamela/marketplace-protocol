@@ -68,6 +68,14 @@ Pam's decisions on 26 Nov S44 are recorded here; the tables below are the triage
 - Class-B questions still open: B20, B21, B23, B24, B25, D5, D7, D12, D23, D28, D30, D35, D44, R21, R22.
 - Baselines after B51: root `tsc` 0, `rangkai-marketplace` `tsc` 14, `logistics-marketplace` `tsc` 8 (both only with `packages/sdk` built; 62 and 19 without, B53), root `npm test` 6 suites / 51 tests, each app `npm test` 1 suite / 1 test.
 
+## Decisions, S45 (4 and 5 Dec): what merged
+
+- **Merged at stage 2 this session (all reviewed by Claude, merged by Pam):** B51, D71 and B52 (one named exception), D68, D69, B56, D74, D70. D57 was merged earlier in S45.
+- **New items:** D72 to D79, B55 to B58. **B46 folded into B58.**
+- **D66 is ready for the agent** (D69 is merged). **Approved A list now:** B39, D39 (quote service only), D48, D66, plus D34 once Pam says yes.
+- **Needs Pam's call:** B58 (named exception for the login change), B57 (`kyc` type versus `verified`), D75 and B33 (the release and dispute-window discussion), D72 keep-list.
+- Baselines at `c8ec985`: root `tsc` 0, `rangkai-marketplace` `tsc` 14, `logistics-marketplace` `tsc` 8 (with `packages/sdk` built), root `npm test` 12 suites / 143 tests.
+
 ---
 
 ## The 99 items

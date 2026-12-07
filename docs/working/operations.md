@@ -1,6 +1,6 @@
 # Operations and Standing Context
 
-**Last updated:** 2026-11-11 (Session 43)
+**Last updated:** 2026-12-05 (Session 45)
 **Docs:** `tech_debt.md` (open items), `../archive/tech_debt_archive.md` (closed), `troubleshooting.md`, `session_template.md`, `project_structure.md`, the latest handover `<N>.md` (all in this folder), `../architecture/`
 
 This file is what every session needs to know before starting. A handover links here and does not restate it. If something here changes, edit this file in the same commit.
@@ -158,6 +158,9 @@ Snapshot, verified S41. Re-run the ownership query in T13 before trusting it.
 3. **Buyer side:** a buyer can pick a logistics quote if the place is covered and the quote is fresh; or request a quote from the seller; or find their own logistics by aiming at specific companies, broadcasting, or selecting a few. (Code: broadcast and one provider exist; "a few" and "ask the seller" do not; R25.)
 4. **KYC sellers** need at least one quote before a DAP/DDP product goes live (firm, or the seller's own estimate). **Anonymous sellers** manage their own logistics and cannot use the pool. **KYC buyers** who arrange their own logistics still go through the pool; only non-KYC buyers can fully opt out.
 5. A product can carry several quotes (providers compete). v1 currency is USD.
+- **The logistics portal needs KYC (decided S45, 4 Dec 2026).** Logistics needs addresses and details for insurance. A Nostr identity may opt out; to use the portal it must be KYC. Anonymous identities arrange their own logistics, and delivery closes when the receiver confirms it (`POST /orders/:id/deliver`, then `/complete`). In the code this is B56: only the shipment's own provider, with identity type `kyc`, may move it (B57 asks whether `verified` is also needed).
+- **Only logistics proves delivery.** A delivery scan on a `paid` order walks it to `delivered` as `system:tracking` (D74), because a buyer can dispute only a delivered order.
+- **Dispute window (decided S45):** 7 days; parked with D75 and B33, and the architecture doc updates when the code changes.
 
 ## Standing design decisions
 
@@ -166,6 +169,20 @@ Snapshot, verified S41. Re-run the ownership query in T13 before trusting it.
 - **No packing optimiser (D46).** Collect the carton spec manufacturers already have (units per carton, carton dimensions, gross weight) and compute from it. Arithmetic, not optimisation.
 - **Four v1 Incoterms:** EXW, FOB, DAP, DDP.
 - **Federation is the goal, not a roadmap item** (R8 and R20 in the archive). Identity is DID-based, the logistics pool is shared across marketplaces, trust screening is per protocol, and search schema must extend to federation (D16).
+
+---
+
+## Database functions and migrations (S45)
+
+Money and status changes that must all happen or none are Postgres functions, called from the code with `supabase.rpc`. Live now: `mark_order_paid_with_escrow` (0001), `resolve_dispute_with_escrow` (0003), `open_dispute_with_escrow` (0004), plus `0002_lock_down_public_schema` (row-level security on, no access for `anon` or `authenticated`).
+
+- **Files:** `supabase/migrations/NNNN_name.sql` (run by Pam in the SQL editor), `supabase/tests/NNNN_name.test.sql` (also run by Pam; it builds throwaway rows from a test order and ends with a deliberate error, so it rolls back and leaves no data), `supabase/undo/` (only for 0002).
+- **Who does what:** Claude drafts the SQL and tests it first on a local Postgres (`@electric-sql/pglite`), including breaking each guard to see a test catch it. Pam runs the test on the real database and pastes the result. Then the agent writes the code that calls `rpc`, with tests that stub `rpc`. The agent never runs these functions and never writes to the live database.
+- **Shape of every function:** `set search_path = public`, SECURITY INVOKER, `revoke execute ... from public, anon, authenticated`, `grant execute ... to service_role` only. The backend uses the service key everywhere, so it can call them.
+- **Error codes:** RK400 bad input, RK403 not allowed (only function 3, the buyer), RK404 not found, RK409 wrong state. The code maps them to 400, 403, 404, 409 (`toPaymentApiError`, `toDisputeApiError`). A repeat call that changes nothing returns `already_done` and is a success.
+- **Timing and rules stay in the code** (windows, deadlines, thresholds), passed to the function as arguments. SQL only does the writes.
+- **Every new table** ends its migration with `alter table <name> enable row level security;`, and `supabase/tests/0002_lock_down_public_schema.check.sql` is re-run after it (B55).
+- **Known limit:** 24 default privileges owned by Supabase's internal role `supabase_admin` cannot be changed by the `postgres` role (42501). Do not grant `supabase_admin` to `postgres` to get round it (B55).
 
 ---
 

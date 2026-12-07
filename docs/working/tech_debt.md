@@ -51,14 +51,14 @@ B = broken but shipped. D = deferred or partial. R = roadmap, not v1.
 | B42 | `calculateAverageRating` counts only revealed ratings, so a new rating can write 0 | Low-Medium |
 | B43 | The rating path writes `score` directly instead of going through the reputation formula | Medium-High |
 | B45 | A reputation failure after a rating is saved returns an error but keeps the rating | Low-Medium |
-| B46 | `JwtPayload.did` is declared but no signing code sets it (`clientId` fixed S44) | Low |
+| B46 | `JwtPayload.did` is declared but no signing code sets it (`clientId` fixed S44); **folded into B58** | Low |
 | B47 | Reputation starting scores and the 500 maximum disagree with the formula | Medium |
 | B50 | SIGTERM and SIGINT each run two handlers, and the entry point's exits the process before the graceful close finishes | Low-Medium |
 | B53 | The Next apps do not install reproducibly from a fresh clone (undeclared SDK dependency, unbuilt SDK dist, two lockfiles) | Medium |
 | B54 | Both Next apps run `next@14.2.15`, which npm reports as vulnerable | Medium, before any public deploy |
 | B55 | About 22 tables have row-level security switched off (including `api_keys`, `disputes`, `bitcoin_vendor_payouts`, `treasury_movements`) | High, before any public deploy |
 | B57 | The logistics portal gate checks identity `type = kyc` only, not `verification_status` (both providers are `kyc` with `pending`) | Medium, decision needed (Pam) |
-| B58 | `getUserDid` (shared helper) refuses a real login token: the token carries the DID in `sub`, the helper reads only `did` | High, before real users; decision needed (Pam) |
+| B58 | A login token carries no `did`, so `getUserDid` refuses it (folds in B46) | High, before real users |
 | D5 | No HS code on products | Medium-High |
 | D6 | Currency layer absent | Medium |
 | D7 | Provider rating field exists but isn't populated | Medium |
@@ -325,6 +325,7 @@ Interacts with B20: weight bounds are the one matcher filter with no graceful-de
 **What:** The `clientId` half is fixed (S44, this branch): `JwtPayload` now declares `clientId?: string` (`src/api/core/auth.ts:19`), which every signed token already carried (`identity.routes.ts:154`, `:171`, `:233`, `:245`, `:305`), so `req.user?.clientId` typechecks. What is left is the opposite mismatch: `JwtPayload.did` is declared (`auth.ts:17`), and `express.d.ts:14` intersects it in "for convenience", but no `jwt.sign` call sets `did`; the three helpers that prefer it (`bitcoin.routes.ts:17`, `logistics.routes.ts:27`, `order.routes.ts:27`) always fall through to `sub`.
 **Where:** `src/api/core/auth.ts` (`JwtPayload.did`, line 17), `src/api/types/express.d.ts` (line 14), the `jwt.sign` calls in `src/api/routes/identity.routes.ts`.
 **Fix:** Pam decides: drop `did` from `JwtPayload` (and the intersection, and the three prefer-`did` helpers), or set `did` at each sign site so the field is real. Type-only either way, but it changes what `req.user` advertises. Do not decide it in the same branch as the `clientId` declaration.
+**Decided (S45): set `did` at each sign site. Folded into B58, which closes this item.**
 **Priority:** Low. Found while fixing B40; the `clientId` half was fixed S44.
 
 ### B47. Reputation starting scores and the 500 maximum disagree with the formula
@@ -776,7 +777,7 @@ US eliminating $800 de minimis for some corridors. Surface "expect duties" warni
 ### D66. The order timeline shows the raw `changed_by` string
 **What:** `GET /api/v1/orders/:id/history` returns `changedBy` as stored, and `OrderTimeline` renders the first 30 characters of it (`By: {change.changedBy.slice(0, 30)}...`). Since D57 that is a DID, so a buyer or vendor now sees `By: did:rangkai:buyer-1...` where it used to read `By: system`. The information is correct and more useful, but it is not readable, and every DID truncates at the same point.
 **Where:** `rangkai-marketplace/components/orders/OrderTimeline.tsx` (lines 79 to 81), fed by `src/api/routes/order.routes.ts` (`GET /:id/history`). Found while fixing D57, S45.
-**Fix (decided, Pam, S45):** role labels (Buyer, Seller, Logistics provider, Automatic), worked out in the marketplace by comparing `changed_by` with the order's `buyerDid`, `vendorDid` and `logisticsProviderId`. Anything starting `system:` shows as "Automatic (payment provider)" and the like; an old plain `system` row shows as "Automatic". The full DID stays visible to arbitrators. No names come from the protocol. It goes on the approved list only after D69 is merged, because it needs the `system:` prefixes to exist.
+**Fix (decided, Pam, S45):** role labels (Buyer, Seller, Logistics provider, Automatic), worked out in the marketplace by comparing `changed_by` with the order's `buyerDid`, `vendorDid` and `logisticsProviderId`. Anything starting `system:` shows as "Automatic (payment provider)" and the like; an old plain `system` row shows as "Automatic". The full DID stays visible to arbitrators. No names come from the protocol. D69 is merged (S45), so the `system:` prefixes exist and **D66 is ready for the agent** (class A, Pam to name it).
 **Priority:** Low. Cosmetic; the stored value is right.
 
 ### D75. Completing an order and releasing its escrow are two separate steps
@@ -803,10 +804,11 @@ US eliminating $800 de minimis for some corridors. Surface "expect duties" warni
 **Fix:** park it. If it matters, a fourth database function in the style of 0001, 0003 and 0004 (Pam's decision, one item at a time).
 **Priority:** Low-Medium.
 
-### B58. `getUserDid` refuses a real login token
-**What:** the login route signs the access token with `sub` (the identity's DID), `type`, `clientId`, `tokenType` and `permissions`, and no `did`. The shared helper `getUserDid` in `src/api/core/utils.ts` reads only `req.user.did`, so a token exactly as login issues it gets 401 "User DID not found". Routes using that helper: disputes, governance and ratings. Orders, logistics and bitcoin each have their own copy that reads `did || sub`, so they work. It has not shown because the route test scripts sign a `did` claim themselves. Found by the agent in D70, S45; the check of all five `jwt.sign` sites and the callers is in its report. A test pins the 401 so the day it changes the test goes red.
-**Where:** `src/api/core/utils.ts` (`getUserDid`), `src/api/routes/identity.routes.ts` (the four `jwt.sign` calls, plus the refresh path).
-**Fix (recommended, Pam to confirm):** one line: `return req.user?.did ?? req.user?.sub` with the existing 401 when both are missing. It matches what the other three route files already assume, needs no token reissue, and `sub` is the DID (`identity.routes.ts` signs `sub: identity.did`). The alternative, adding a `did` claim at the issuer, is more correct but touches login and refresh. Send as its own commit, with a test that a token with only `sub` is accepted and one with neither is refused. Also decide whether the other three local copies should be replaced by the shared helper (low priority).
+### B58. A login token carries no `did`, so `getUserDid` refuses it (folds in B46)
+**What:** the login route signs access and refresh tokens with `sub` (the identity's DID), `type`, `clientId`, `tokenType` and `permissions`, and no `did`. The shared helper `getUserDid` (`src/api/core/utils.ts`) reads only `req.user.did`, so a real token gets 401 "User DID not found" on every route that uses it: disputes, governance and ratings. Orders, logistics and bitcoin have their own copies that read `did || sub`, so they work. The route test scripts sign a `did` claim themselves, which hid it. `JwtPayload.did` is declared but nothing sets it (that was B46). Found by the agent in D70, S45; a test pins the 401.
+**Where:** `src/api/routes/identity.routes.ts` (the five `jwt.sign` calls, refresh path included), `src/api/core/utils.ts` (`getUserDid`), `src/api/core/auth.ts`, the three local `getUserDid` copies.
+**Decided (Pam, S45, 5 Dec 2026): the permanent fix.** The login adds a `did` claim (the identity's DID, which it already has when it signs) at every sign site, so `JwtPayload.did` becomes real. `getUserDid` reads `did` and, for tokens issued before the change (access tokens are short-lived), falls back to `sub`; the fallback is removed once old tokens have expired. The three local copies are replaced by the shared helper. Tests: a token with `did` is accepted; one with only `sub` is accepted during the transition; one with neither is refused; the refresh path issues a token with `did`.
+**Class:** touches login, which the brief keeps from the agent, so it needs a named exception from Pam (recommended: small, testable, Claude reviews) or Claude does it in mode B.
 **Priority:** High, before real users.
 
 ### D79. Vendor response and escalation are still separate writes
