@@ -77,7 +77,7 @@ Anything not listed: ask.
 
 An exception lets the agent build one named item from the "Human decision first" row, after Pam has recorded the decision in the item. It does not move the agent up a stage and does not touch the "Never, at any stage" list: the agent still never moves money, uses a service key, writes to the live database, merges or pushes. Pam names the item; the agent does not pick it.
 
-- **S45: B52, D71 and D70** (status, escrow and payment code near money; the decisions are written into the three items in `tech_debt.md`). These are done with database functions: Claude drafts the SQL, Pam runs it on the test data, and only then does the agent build the code that calls it (`supabase.rpc`), with tests that stub `rpc`. The agent never writes SQL to the live database and never uses a service key; the SQL is committed under `supabase/migrations/`. Claude reads every line of the patches and Pam approves each one. Order of work, assigned by Pam: the SQL first, then B52 and D71 together, then D70. D68 and D69 were ordinary approved items and are done (S45).
+- **S45: B52, D71, D70 and B58** (B58, the login adds a `did` claim, was granted by Pam on 8 Dec 2026; it touches login, so Claude reads every line and it goes in its own commit) (status, escrow and payment code near money; the decisions are written into the three items in `tech_debt.md`). These are done with database functions: Claude drafts the SQL, Pam runs it on the test data, and only then does the agent build the code that calls it (`supabase.rpc`), with tests that stub `rpc`. The agent never writes SQL to the live database and never uses a service key; the SQL is committed under `supabase/migrations/`. Claude reads every line of the patches and Pam approves each one. Order of work, assigned by Pam: the SQL first, then B52 and D71 together, then D70. D68 and D69 were ordinary approved items and are done (S45).
 
 ## Worked example: B30 (search text in the filter string)
 
@@ -180,5 +180,5 @@ Clean patches in a row: 7 once D70 is merged (B51, D71 + B52, D68, D69, B56, D74
 ## Open items for this brief
 
 - A read-only database role (or a short list of pre-approved read queries) so the agent can check the real schema without the service key. Pam creates it. Needed before stage 2.
-- CI on GitHub (a workflow that runs `npm test`, `tsc` against the baselines and a secret scan on every push). Needed before stage 2.
+- CI on GitHub (a workflow that runs `npm test` and `tsc` against the baselines on every push). Now item D80, assigned to the agent by Pam (8 Dec 2026). Needed before stage 3.
 - Who is the second reviewer when Claude is not in the session.
