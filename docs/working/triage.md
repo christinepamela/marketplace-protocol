@@ -75,6 +75,7 @@ Pam's decisions on 26 Nov S44 are recorded here; the tables below are the triage
 - **D66 is ready for the agent** (D69 is merged). **Approved A list now:** B39, D39 (quote service only), D48, D66, plus D34 once Pam says yes.
 - **Needs Pam's call:** B58 (named exception for the login change), B57 (`kyc` type versus `verified`), D75 and B33 (the release and dispute-window discussion), D72 keep-list.
 - Baselines at `c8ec985`: root `tsc` 0, `rangkai-marketplace` `tsc` 14, `logistics-marketplace` `tsc` 8 (with `packages/sdk` built), root `npm test` 12 suites / 143 tests.
+- Baselines at `9b30592` (B58 merged): the same `tsc` counts, root `npm test` 14 suites / 169 tests.
 
 ---
 

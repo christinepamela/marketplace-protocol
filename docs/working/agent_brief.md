@@ -9,7 +9,7 @@ Rangkai is an open protocol for cross-border small-business B2B trade: federated
 ## Read first, in this order
 
 1. `docs/architecture/readme.md`
-2. `docs/working/44.md` (the latest handover)
+2. The highest-numbered `N.md` in `docs/working/` (the latest handover)
 3. `docs/working/tech_debt.md` (read it from GitHub `main` every time; it changes)
 4. `docs/architecture/layers.md`, plus `payments_and_fees.md` if the item touches money
 
@@ -39,6 +39,8 @@ Rangkai is an open protocol for cross-border small-business B2B trade: federated
 - Ask for that query **before** you write the stub, in your channel, and wait for the answer. This applies even when your patch adds no new column. Saying afterwards that the columns were not checked is not enough. (D57: the stub's columns were taken from the service code. They matched when Pam ran the query, but the order was wrong.) **Skipping this again moves you down one stage.**
 - A stub also enforces every unique index the real table has (ask Pam for `pg_indexes`), so a duplicate insert fails a test the way it fails in the database. (S45: `escrows` has a unique index on `order_id`.)
 - A stub must model the real schema: hold only the real columns and reject a filter on a column that does not exist, so a wrong name fails a test instead of passing.
+- A test that checks a claim or field is set must check its value, not only that the key exists (B58: a wrong value in `did` at the two register sites passed all 169 tests).
+- Never run `npm ci` inside `rangkai-marketplace` after the root install: it is a root workspace and the second install removes root packages (D80).
 - When a fix would make a code path run live for the first time, say what else in that path then goes live (for example another bug), and put that in the item's deploy note.
 
 **Money, identity and governance**
@@ -48,7 +50,7 @@ Rangkai is an open protocol for cross-border small-business B2B trade: federated
 
 1. The fix is limited to the item. No unrelated cleanup.
 2. A unit test fails before and passes after, and it runs with `npm test`.
-3. `npx tsc --noEmit` shows no new errors. Baselines today (S45, after B51): 0 at the root; 14 in `rangkai-marketplace` (B23) and 8 in `logistics-marketplace` (pre-existing SDK type drift, recorded by B51). Both counts hold only with `packages/sdk` built (`npm run build -w packages/sdk`); on a fresh clone without that build they are 62 and 19 (B53). Say which you measured. `npm test` baseline today: 6 suites, 51 tests passed, none failing. Each Next app also has its own runner now (B51): `cd <app> && npm test` is 1 suite, 1 test. Single test files now exit on their own (B49).
+3. `npx tsc --noEmit` shows no new errors. Baselines today (S46, after B58; the tsc counts are unchanged since B51): 0 at the root; 14 in `rangkai-marketplace` (B23) and 8 in `logistics-marketplace` (pre-existing SDK type drift, recorded by B51). Both counts hold only with `packages/sdk` built (`npm run build -w packages/sdk`); on a fresh clone without that build they are 62 and 19 (B53). Say which you measured. `npm test` baseline today (S46, after B58): 14 suites, 169 tests passed, none failing. Read the suite count as well as the test count: a run where suites fail to load can still show a plausible total. Each Next app also has its own runner now (B51): `cd <app> && npm test` is 1 suite, 1 test. Single test files now exit on their own (B49).
 4. You say what you could not check.
 5. The `tech_debt.md` entry is updated in the same branch: the item's block is moved to `docs/archive/tech_debt_archive.md` with `**Status:** ✅ Fixed S<number>.` and a one-line summary, the index row is removed, the "tails" line is correct. New problems you found become new items with the next free ID.
 6. You deliver a patch (`git format-patch`) and a report. Pam reads the patch. Say how it applies: Pam merges the branch from the worktree, and a multi-commit patch needs `git am`, not `git apply`. Test the patch in a throwaway clone before you say it applies.
@@ -173,9 +175,10 @@ Pam can move the agent down or up at any time.
 | D69 | Yes (Claude's recommendation; Pam decides) | Reviewed S45: the test passes on the old code too (disclosed by the agent; callers read, not executed). **Not on main when first reported merged**: the docs half landed without the code; fixed by cherry-pick (a process slip on Claude's and Pam's side, not the agent's) |
 | B56 | Yes (Claude's recommendation; Pam decides) | Reviewed S45: 20 + 5 tests, four deliberate breakages caught; asked questions answered with route-level tests; three decisions flagged |
 | D74 | Yes (Claude's recommendation; Pam decides) | Reviewed S45: 7 new tests, 2 fail on the old body (the other 6 pin unchanged behaviour, disclosed); three deliberate breakages caught, a fourth was an equivalent change (the transition table already refuses it); no stub change, so no column query needed; found and reported D76 without being asked |
+| B58 | No (Claude's recommendation; Pam decides) | Named exception, S46; code correct and merged as `9b30592`: 26 new tests, 9 fail on the old code, deliberate breakages caught. Three rule misses, all in the report: did not say what else goes live (the dispute, rating and governance routes become reachable); said the 17 script tokens belong in the deploy note, then left them out; archive entry ends "for review by Claude and merge by Pam" instead of "reviewed by Claude, merged by Pam". Asked before writing the stub and waited for the read-back (the rule D57 and D70 missed). Pollen has been asked for its reasons |
 | D70 | Yes, with a note (Claude's recommendation; Pam decides) | Reviewed S45: 39 + 4 new tests (143 in all), five deliberate breakages caught (actor, window, buyer argument, `already_done`, error mapping); the three decisions flagged; B58 found and reported unprompted. **Note:** the agent asked for the `information_schema` output but built the stub before the reply came, disclosed it plainly, and corrected the stub after the read-back (columns unchanged, constraint enforcement added). Asking without waiting is a smaller slip than D57's, where it did not ask; judged still clean, Pam decides |
 
-Clean patches in a row: 7 once D70 is merged (B51, D71 + B52, D68, D69, B56, D74, D70, all at stage 2; each is Claude's recommendation and Pam decides). D57 was not clean and reset the count; before it there were 7 in a row (B38 to B44). **Pam's decision (S45):** Pollen stays at stage 2 despite the missed rules, with the added instructions above; if the column check is skipped again, it moves down. Next for Pollen: B39, D39 (`quote.service.ts` only, typed error classes mapped to 409/400) and D48 (`requestWithMeta()`). The next step up needs 5 clean patches in a row at stage 2, and CI. The five are reached with B56; CI is still missing, so there is no step up yet.
+Clean patches in a row: **0 after B58** (not clean: three rules missed in the report, Pam, 9 Dec 2026; Pollen has been asked for its reasons, and Pam decides whether they change this; Pollen stays at stage 2). Before B58 there were 7, once D70 was merged (B51, D71 + B52, D68, D69, B56, D74, D70, all at stage 2; each is Claude's recommendation and Pam decides). D57 was not clean and reset the count; before it there were 7 in a row (B38 to B44). **Pam's decision (S45):** Pollen stays at stage 2 despite the missed rules, with the added instructions above; if the column check is skipped again, it moves down. Next for Pollen: B39, D39 (`quote.service.ts` only, typed error classes mapped to 409/400) and D48 (`requestWithMeta()`). The next step up needs 5 clean patches in a row at stage 2, and CI. The five are reached with B56; CI is still missing, so there is no step up yet.
 
 ## Open items for this brief
 

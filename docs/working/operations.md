@@ -78,7 +78,7 @@ After any gap (Supabase pauses after about a week, tokens last 36 hours, every R
 1. `git status` and `git log --oneline -5`.
 2. Resume Supabase at supabase.com/dashboard, then prove it with the login curl below. `/health` says fine either way.
 3. Start the API, log in again.
-4. In `packages\sdk`: `npm run build`. In `rangkai-marketplace`: `npx tsc --noEmit`. **The baseline is 15 errors (B23).**
+4. In `packages\sdk`: `npm run build`. In `rangkai-marketplace`: `npx tsc --noEmit`. **The baseline is 14 errors (B23).**
 5. Re-broadcast any RFQ you need live (the same id comes back with a new `expires_at`).
 
 Login curl (returns an identity payload and a token):

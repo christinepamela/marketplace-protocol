@@ -7,7 +7,7 @@
 
 ## How to use this doc
 
-This file holds only what is still open. Check it before starting work, and add an item the same turn something is deferred. Check the highest ID in use before numbering a new one (tails: **B55, D73, R28**).
+This file holds only what is still open. Check it before starting work, and add an item the same turn something is deferred. Check the highest ID in use before numbering a new one (tails: **B58, D81, R28**; B58 is archived).
 
 When an item is fixed, copy its block to `../archive/tech_debt_archive.md` with `✅ Fixed S<N>` and remove it here.
 
@@ -108,6 +108,7 @@ B = broken but shipped. D = deferred or partial. R = roadmap, not v1.
 | D78 | The delivery scan walks a `paid` order in three separate writes (a failure on step 2 or 3 leaves it half-way) | Low-Medium |
 | D79 | Vendor response and escalation to arbitration are still separate, partly unchecked writes | Medium |
 | D80 | No CI: nothing runs the tests and `tsc` automatically on every push | Medium-High; needed before the agent can be trusted further |
+| D81 | Finish B58: fix the 17 test-script tokens, the last inline DID lookup, then drop the `sub` fallback | Low; after old tokens have expired |
 | D72 | The database holds test data: inventory, backup and cleanup before real funds | High, before real funds |
 | D73 | The database schema is not in the repo (no SQL files; functions exist only in Supabase) | Medium-High |
 | R1 | Provider pitches sellers (Scenario 4) | Roadmap |
@@ -806,7 +807,14 @@ US eliminating $800 de minimis for some corridors. Surface "expect duties" warni
 **What:** nothing on GitHub runs `tsc` or `npm test` when code is pushed. Claude runs them in a scratch copy and Pam runs them locally; a broken push is found only by hand. CI is also a condition for the agent's next level (`agent_brief.md`, stage 3 needs five clean patches in a row and CI). Pam's decision, 8 Dec 2026: Pollen builds it.
 **Where:** new file `.github/workflows/ci.yml`; `docs/working/operations.md` (a line saying what CI runs).
 **Fix:** one GitHub Actions workflow, on push and pull request. Steps: `npm ci`, build `packages/sdk`, root `tsc --noEmit` (baseline 0), root `npm test` (baseline in `triage.md`), then `tsc --noEmit` and `npm test` in `rangkai-marketplace` and `logistics-marketplace` against their baselines (14 and 8 with the SDK built; the baselines must be checked, not just "no new errors"). Rules for the file: no secrets and no service key (the tests use stubs and the test-only environment from B38), `permissions: contents: read`, actions pinned to a full version, a pinned Node version that matches the repo. A secret-scan step (the brief already asks for one) is added only if it needs no token. The agent cannot run GitHub Actions, so it checks the YAML and runs every step's command locally; the first real run happens after Pam pushes, and Pam reports the result back. Pam then decides whether to make it a required check (branch protection).
+**Install order (Claude's review of B58, S46):** `rangkai-marketplace` is a root workspace (`package.json` lists `packages/sdk` and `rangkai-marketplace`), so the root `npm ci` installs it. Running `npm ci` again inside `rangkai-marketplace` after the root install removed root packages (`uuid`) and most root suites then failed to load with "Cannot find module 'uuid'"; in the run I measured only 64 of 169 tests ran, and the tests that did run passed, so the totals look healthy unless the suite count is read too. `logistics-marketplace` is not a workspace (own lockfile), so `npm ci` inside it is safe. The workflow must install from the root only, plus `logistics-marketplace`, and must check the suite count (14) as well as the test count (169). Prove the order from a clean clone.
 **Priority:** Medium-High. Class A once Pam names it (config only; no application code).
+
+### D81. Finish B58: script tokens, the last inline lookup, and the `sub` fallback
+**What:** B58 (S46) puts `did` in every token and makes `getUserDid` fall back to `sub` for older tokens. Three things remain. (1) 17 `TokenManager.generateToken` calls in eight `scripts/` files (`diagnose-websocket.ts`, `test-catalog-routes.ts`, `test-governance-routes.ts`, `test-identity-routes.ts`, `test-logistics-routes.ts`, `test-order-routes.ts`, `test-trust-routes.ts`, `test-websocket.ts`) sign only `sub`; they work only because of the fallback (`as any` hides most from the compiler), so they must sign `did` before the fallback goes. (2) `order.routes.ts` line 147 still has its own inline lookup, `(req.user as any)?.did || req.user!.sub`; it should call `getUserDid`. (3) When every token issued before the B58 deploy has expired (the access token lives `JWT_EXPIRY`, 24h in `.env.example`; the refresh token lives `JWT_REFRESH_EXPIRY`, check the deployed value), remove the `sub` fallback in `getUserDid` and in the refresh route (`payload.did ?? payload.sub`). `sub` itself stays: catalog and identity routes compare `req.user?.sub` directly.
+**Where:** `scripts/` (eight files), `src/api/routes/order.routes.ts`, `src/api/core/utils.ts`, `src/api/routes/identity.routes.ts`.
+**Fix:** parts 1 and 2 now (class A, small); part 3 after the refresh lifetime has passed, with the B58 test that pins the fallback changed to pin the refusal.
+**Priority:** Low.
 
 ### B57. The logistics portal gate checks `type`, not `verification_status`
 **What:** B56 lets a provider act when its identity `type` is `kyc`. A live read on 5 Dec 2026 shows both provider identities are `kyc` with `verification_status = pending`. So "KYC" currently means the identity chose the KYC route, not that it passed. Does the portal need `verified`? Not asked of the agent; it is Pam's call because it can lock real providers out.
