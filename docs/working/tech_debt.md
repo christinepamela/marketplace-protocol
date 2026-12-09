@@ -108,7 +108,7 @@ B = broken but shipped. D = deferred or partial. R = roadmap, not v1.
 | D78 | The delivery scan walks a `paid` order in three separate writes (a failure on step 2 or 3 leaves it half-way) | Low-Medium |
 | D79 | Vendor response and escalation to arbitration are still separate, partly unchecked writes | Medium |
 | D81 | Finish B58: fix the 17 test-script tokens, the last inline DID lookup, then drop the `sub` fallback | Low; after old tokens have expired |
-| D82 | `scripts/test-new-endpoints.ps1` holds a hardcoded login JWT, so the CI secret scan excludes that file | Low; the token expires 2026-01-12 |
+| D82 | `scripts/test-new-endpoints.ps1` holds a hardcoded login JWT, so the CI secret scan excludes that file | Low; the token expired on 2026-01-12 |
 | D72 | The database holds test data: inventory, backup and cleanup before real funds | High, before real funds |
 | D73 | The database schema is not in the repo (no SQL files; functions exist only in Supabase) | Medium-High |
 | R1 | Provider pitches sellers (Scenario 4) | Roadmap |
@@ -810,9 +810,9 @@ US eliminating $800 de minimis for some corridors. Surface "expect duties" warni
 **Priority:** Low.
 
 ### D82. `scripts/test-new-endpoints.ps1` holds a hardcoded login token
-**What:** line 4 of `scripts/test-new-endpoints.ps1` hardcodes a JWT for a KYC identity (`did:rangkai:aeb78760-25ae-4b31-bc87-99e6ec2a5bb7`), issued 2025-12-12, expiring 2026-01-12, signed with the local dev secret. It sits in the repo, so the CI secret scan added by D80 has to exclude that one file; every other file is scanned, and the reason is written in the workflow. Found while building D80 and not fixed there, because it is a separate change.
+**What:** line 4 of `scripts/test-new-endpoints.ps1` hardcodes a JWT for a KYC identity (`did:rangkai:aeb78760-25ae-4b31-bc87-99e6ec2a5bb7`), issued 2025-12-12 and expired on 2026-01-12 (decoded: iat 2025-12-13T04:23Z, exp 2026-01-12T04:23Z), signed with the local dev secret. It sits in the repo, so the CI secret scan added by D80 has to exclude that one file; every other file is scanned, and the reason is written in the workflow. Found while building D80 and not fixed there, because it is a separate change.
 **Where:** `scripts/test-new-endpoints.ps1` line 4; the exclusion in `.github/workflows/ci.yml`.
-**Fix:** delete the literal and have the script sign its own token the way the other `scripts/` files do (D81 gives them the `did` claim), then remove the exclusion from the workflow. Until then the token stops working of its own accord on 2026-01-12.
+**Fix:** delete the literal and have the script sign its own token the way the other `scripts/` files do (D81 gives them the `did` claim), then remove the exclusion from the workflow. The token is already dead: every request the script sends carries it as a `Bearer` header and is rejected with 401 today, so the literal has to be replaced before the workflow exclusion can go.
 **Priority:** Low.
 
 ### B57. The logistics portal gate checks `type`, not `verification_status`
