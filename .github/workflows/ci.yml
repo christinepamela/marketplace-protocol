@@ -1,0 +1,173 @@
+name: CI
+
+# D80: the checks that used to be run by hand, on every push and pull request.
+#
+# Install order is the fragile part. A root `npm ci` installs the root packages
+# and the workspace member `rangkai-marketplace` into one shared node_modules.
+# A later `npm ci` INSIDE rangkai-marketplace re-installs that shared tree for
+# the app's own package.json only and prunes root-only packages (uuid,
+# supertest), after which the root tests fail with "Cannot find module". So:
+#   - `npm ci` runs at the repo root only, and nothing installs inside
+#     rangkai-marketplace; its tests run against the shared tree;
+#   - logistics-marketplace is not a workspace member and installs from its own
+#     lock in its own folder, which was checked to leave the root tree alone;
+#   - every install runs before every check, so a broken order fails here and
+#     the "shared tree" guard below names the cause.
+#
+# The baselines are asserted exactly (tsc error counts, jest suite and test
+# counts), not just "no new errors". When a patch changes them on purpose,
+# change the number here in the same patch.
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    steps:
+      # Pinned to full versions (commit SHAs checked with
+      # `git ls-remote --tags` on 9 Dec 2026).
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          # The repo declares no engines or .nvmrc; this is the version the
+          # baselines were measured on locally (v22.19.0, npm 10.9.3).
+          node-version: '22.19.0'
+
+      - name: Secret scan (no token needed)
+        run: |
+          set -euo pipefail
+          # High-confidence shapes only, so test fixtures and placeholders stay
+          # quiet: live Stripe keys, GitHub tokens, AWS keys, private key
+          # blocks, and JWT literals (a Supabase service key is a JWT).
+          #
+          # One path is excluded: scripts/test-new-endpoints.ps1 line 4 holds a
+          # hardcoded dev-API JWT for a KYC identity (issued 2025-12-12,
+          # expires 2026-01-12), which predates this workflow. It is a test
+          # token signed by the local dev secret, not a vendor key, and it is
+          # inert once it expires. Reported to Pam as a finding with a proposed
+          # item: delete the literal and this exclusion. Nothing else is
+          # excluded, so a secret anywhere else still fails the run.
+          pattern='sk_live_[A-Za-z0-9]{10,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}|^-----BEGIN [A-Z ]*PRIVATE KEY-----|eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.'
+          if git grep -n -I -E "$pattern" -- . ':(exclude)scripts/test-new-endpoints.ps1'; then
+            echo "::error::a possible secret is committed; see the lines above"
+            exit 1
+          fi
+          echo "no secret patterns found"
+
+      - name: Install root and workspace packages
+        run: npm ci --no-audit --no-fund
+
+      - name: Build the SDK
+        # Both apps' tsc baselines (14 and 8) only hold with packages/sdk built.
+        run: npm run build -w packages/sdk
+
+      - name: Install logistics-marketplace from its own lock
+        working-directory: logistics-marketplace
+        run: npm ci --no-audit --no-fund
+
+      - name: Check the shared install tree is intact
+        run: |
+          set -euo pipefail
+          # A second `npm ci` inside rangkai-marketplace prunes these from the
+          # shared root node_modules. Fail with one clear line instead of
+          # "Cannot find module 'supertest'" three steps later.
+          status=0
+          for pkg in uuid supertest typescript jest; do
+            if [ ! -d "node_modules/$pkg" ]; then
+              echo "::error::node_modules/$pkg is missing: an install broke the shared root tree (see the header)"
+              status=1
+            fi
+          done
+          exit "$status"
+
+      - name: Root tsc (baseline 0 errors)
+        run: |
+          set -euo pipefail
+          raw=$(npx tsc --noEmit 2>&1 || true)
+          errors=$(printf '%s\n' "$raw" | grep -c "error TS" || true)
+          echo "root tsc errors: $errors (baseline 0)"
+          if [ "$errors" -ne 0 ]; then
+            printf '%s\n' "$raw" | head -20
+            echo "::error::root tsc must report 0 errors"
+            exit 1
+          fi
+
+      - name: Root tests (baseline 14 suites / 169 tests)
+        run: |
+          set -euo pipefail
+          out=$(npx jest --silent --ci 2>&1) || { printf '%s\n' "$out" | tail -40; exit 1; }
+          suites=$(printf '%s\n' "$out" | sed -n 's/^Test Suites: *\([0-9][0-9]*\) passed,.*/\1/p' | tail -1)
+          tests=$(printf '%s\n' "$out" | sed -n 's/^Tests: *\([0-9][0-9]*\) passed,.*/\1/p' | tail -1)
+          echo "root jest: suites=$suites tests=$tests (baseline 14 / 169)"
+          if [ "$suites" != "14" ] || [ "$tests" != "169" ]; then
+            echo "::error::root test counts moved from the recorded baseline (14 suites / 169 tests)"
+            exit 1
+          fi
+
+      - name: rangkai-marketplace tsc (baseline 14 errors)
+        # No install here: it runs against the shared root node_modules (B23).
+        working-directory: rangkai-marketplace
+        run: |
+          set -euo pipefail
+          raw=$(npx tsc --noEmit 2>&1 || true)
+          errors=$(printf '%s\n' "$raw" | grep -c "error TS" || true)
+          echo "rangkai-marketplace tsc errors: $errors (baseline 14)"
+          if [ "$errors" -ne 14 ]; then
+            printf '%s\n' "$raw" | head -20
+            echo "::error::rangkai-marketplace tsc moved from the baseline of 14 errors"
+            exit 1
+          fi
+
+      - name: rangkai-marketplace tests (baseline 1 suite / 1 test)
+        working-directory: rangkai-marketplace
+        run: |
+          set -euo pipefail
+          out=$(npx jest --silent --ci 2>&1) || { printf '%s\n' "$out" | tail -40; exit 1; }
+          suites=$(printf '%s\n' "$out" | sed -n 's/^Test Suites: *\([0-9][0-9]*\) passed,.*/\1/p' | tail -1)
+          tests=$(printf '%s\n' "$out" | sed -n 's/^Tests: *\([0-9][0-9]*\) passed,.*/\1/p' | tail -1)
+          echo "rangkai-marketplace jest: suites=$suites tests=$tests (baseline 1 / 1)"
+          if [ "$suites" != "1" ] || [ "$tests" != "1" ]; then
+            echo "::error::rangkai-marketplace test counts moved from the recorded baseline (1 suite / 1 test)"
+            exit 1
+          fi
+
+      - name: logistics-marketplace tsc (baseline 8 errors)
+        working-directory: logistics-marketplace
+        run: |
+          set -euo pipefail
+          raw=$(npx tsc --noEmit 2>&1 || true)
+          errors=$(printf '%s\n' "$raw" | grep -c "error TS" || true)
+          echo "logistics-marketplace tsc errors: $errors (baseline 8)"
+          if [ "$errors" -ne 8 ]; then
+            printf '%s\n' "$raw" | head -20
+            echo "::error::logistics-marketplace tsc moved from the baseline of 8 errors (SDK type drift, B51)"
+            exit 1
+          fi
+
+      - name: logistics-marketplace tests (baseline 1 suite / 1 test)
+        working-directory: logistics-marketplace
+        run: |
+          set -euo pipefail
+          out=$(npx jest --silent --ci 2>&1) || { printf '%s\n' "$out" | tail -40; exit 1; }
+          suites=$(printf '%s\n' "$out" | sed -n 's/^Test Suites: *\([0-9][0-9]*\) passed,.*/\1/p' | tail -1)
+          tests=$(printf '%s\n' "$out" | sed -n 's/^Tests: *\([0-9][0-9]*\) passed,.*/\1/p' | tail -1)
+          echo "logistics-marketplace jest: suites=$suites tests=$tests (baseline 1 / 1)"
+          if [ "$suites" != "1" ] || [ "$tests" != "1" ]; then
+            echo "::error::logistics-marketplace test counts moved from the recorded baseline (1 suite / 1 test)"
+            exit 1
+          fi

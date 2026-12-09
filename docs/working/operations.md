@@ -1,6 +1,6 @@
 # Operations and Standing Context
 
-**Last updated:** 2026-12-05 (Session 45)
+**Last updated:** 2026-12-09 (Session 46)
 **Docs:** `tech_debt.md` (open items), `../archive/tech_debt_archive.md` (closed), `troubleshooting.md`, `session_template.md`, `project_structure.md`, the latest handover `<N>.md` (all in this folder), `../architecture/`
 
 This file is what every session needs to know before starting. A handover links here and does not restate it. If something here changes, edit this file in the same commit.
@@ -85,6 +85,12 @@ Login curl (returns an identity payload and a token):
 ```
 curl -s -X POST http://localhost:3000/api/v1/identity/login -H "Content-Type: application/json" -d "{\"email\":\"testBit2@test.com\",\"password\":\"bitshop123\"}"
 ```
+
+## Continuous integration (D80)
+
+GitHub Actions runs the checks on every push and pull request: `.github/workflows/ci.yml`. It asserts the baselines exactly, not just "no new errors": root `tsc` 0 and root `npm test` 14 suites / 169 tests, `rangkai-marketplace` `tsc` 14 and `npm test` 1 suite / 1 test, `logistics-marketplace` `tsc` 8 and `npm test` 1 suite / 1 test, plus a secret scan that needs no token. When a patch changes a number on purpose, change it in the workflow in the same patch.
+
+**Install order - do not change it casually.** `npm ci` runs at the repo root only. `rangkai-marketplace` is a root workspace member and shares the root `node_modules`; a second `npm ci` inside that folder reinstalls the shared tree for the app's own package.json and prunes root-only packages (`uuid`, `supertest`), after which the root tests fail with "Cannot find module". `logistics-marketplace` is not a workspace member and installs from its own lock in its own folder, which leaves the root tree alone. Every install runs before every check, and a guard step names the missing package if the tree is broken.
 
 ## Servers
 
