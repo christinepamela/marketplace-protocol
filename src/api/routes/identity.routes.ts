@@ -150,6 +150,7 @@ const permissions = [
 const accessToken = jwt.sign(
   { 
     sub: identity.did,
+    did: identity.did,
     type: identity.type,
     clientId: requestData.clientId,
     tokenType: 'access',
@@ -167,6 +168,7 @@ const accessToken = jwt.sign(
       refreshToken = jwt.sign(
     { 
       sub: identity.did,
+      did: identity.did,
       type: identity.type,
       clientId: requestData.clientId,
       tokenType: 'refresh',
@@ -229,6 +231,7 @@ router.post(
     const accessToken = jwt.sign(
       {
         sub: identity.did,
+        did: identity.did,
         type: identity.type,
         clientId: identity.clientId,
         tokenType: 'access',
@@ -241,6 +244,7 @@ router.post(
     const refreshToken = jwt.sign(
       {
         sub: identity.did,
+        did: identity.did,
         type: identity.type,
         clientId: identity.clientId,
         tokenType: 'refresh',
@@ -301,6 +305,7 @@ router.post(
       const newAccessToken = jwt.sign(
       { 
         sub: payload.sub,
+        did: payload.did ?? payload.sub,
         type: payload.type,
         clientId: payload.clientId,
         tokenType: 'access',

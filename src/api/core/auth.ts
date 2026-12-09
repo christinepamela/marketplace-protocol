@@ -14,7 +14,7 @@ import { UnauthorizedError } from './errors';
 // JWT Payload structure
 export interface JwtPayload {
   sub: string;           // Subject (user DID or client ID)
-  did?: string;
+  did?: string;          // Also the identity's DID (B58); every sign site sets it
   type: IdentityType;    // 'kyc' | 'nostr' | 'anonymous': what identity.routes.ts signs
   clientId?: string;     // Set by every identity.routes.ts sign site; absent on older tokens
   tokenType?: 'access' | 'refresh';

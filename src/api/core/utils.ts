@@ -316,10 +316,14 @@ export function deepFreeze<T>(obj: T): Readonly<T> {
  * Throws UnauthorizedError if DID not found
  */
 export function getUserDid(req: Request): string {
-  if (!req.user?.did) {
+  // B58: every sign site in identity.routes.ts puts the identity's DID in
+  // `did`. Tokens issued before that change carry only `sub`, which holds the
+  // same DID, so it is the fallback until those tokens have expired.
+  const did = req.user?.did ?? req.user?.sub;
+  if (!did) {
     throw new UnauthorizedError('User DID not found in authentication token');
   }
-  return req.user.did;
+  return did;
 }
 
 /**

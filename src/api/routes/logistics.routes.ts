@@ -16,6 +16,7 @@ import {
   NotFoundError,
   toShipmentApiError,
 } from '../core/errors';
+import { getUserDid } from '../core/utils';
 import type {
   ShippingMethod,
   CreateProviderInput,
@@ -26,11 +27,6 @@ import type {
 
 const router = Router();
 const requireAuth = authenticate();
-
-// Helper to get user DID from JWT
-function getUserDid(req: any): string {
-  return req.user?.did || req.user?.sub;
-}
 
 // ============================================================================
 // VALIDATION SCHEMAS

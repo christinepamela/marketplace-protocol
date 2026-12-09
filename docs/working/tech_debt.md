@@ -1,6 +1,6 @@
 # Tech Debt: open items
 
-**Last updated:** 2026-12-05 (Session 45)
+**Last updated:** 2026-12-09 (Session 46)
 **Closed items:** `../archive/tech_debt_archive.md`  |  **Companion docs:** `operations.md`, `troubleshooting.md`
 
 ---
@@ -51,14 +51,12 @@ B = broken but shipped. D = deferred or partial. R = roadmap, not v1.
 | B42 | `calculateAverageRating` counts only revealed ratings, so a new rating can write 0 | Low-Medium |
 | B43 | The rating path writes `score` directly instead of going through the reputation formula | Medium-High |
 | B45 | A reputation failure after a rating is saved returns an error but keeps the rating | Low-Medium |
-| B46 | `JwtPayload.did` is declared but no signing code sets it (`clientId` fixed S44); **folded into B58** | Low |
 | B47 | Reputation starting scores and the 500 maximum disagree with the formula | Medium |
 | B50 | SIGTERM and SIGINT each run two handlers, and the entry point's exits the process before the graceful close finishes | Low-Medium |
 | B53 | The Next apps do not install reproducibly from a fresh clone (undeclared SDK dependency, unbuilt SDK dist, two lockfiles) | Medium |
 | B54 | Both Next apps run `next@14.2.15`, which npm reports as vulnerable | Medium, before any public deploy |
 | B55 | About 22 tables have row-level security switched off (including `api_keys`, `disputes`, `bitcoin_vendor_payouts`, `treasury_movements`) | High, before any public deploy |
 | B57 | The logistics portal gate checks identity `type = kyc` only, not `verification_status` (both providers are `kyc` with `pending`) | Medium; checklist accepted for now, `verified` gate still to decide |
-| B58 | A login token carries no `did`, so `getUserDid` refuses it (folds in B46) | High, before real users |
 | D5 | No HS code on products | Medium-High |
 | D6 | Currency layer absent | Medium |
 | D7 | Provider rating field exists but isn't populated | Medium |
@@ -321,13 +319,6 @@ Interacts with B20: weight bounds are the one matcher filter with no graceful-de
 **Fix:** Pam decides the behaviour. Options: catch and log the reputation failure and return the saved rating (reputation is retried later); make the two writes one unit (a database function); or make a retry harmless.
 **Decision (Pam, 25 Nov, S44):** log and return. The rating counts and stays saved; reputation is recomputed from stored data, so a missed update is repaired later (B43 plan, step 6). Built together with B43.
 **Priority:** Low-Medium. Found while reviewing B41; reported, not fixed.
-
-### B46. `JwtPayload.did` is declared but no signing code sets it
-**What:** The `clientId` half is fixed (S44, this branch): `JwtPayload` now declares `clientId?: string` (`src/api/core/auth.ts:19`), which every signed token already carried (`identity.routes.ts:154`, `:171`, `:233`, `:245`, `:305`), so `req.user?.clientId` typechecks. What is left is the opposite mismatch: `JwtPayload.did` is declared (`auth.ts:17`), and `express.d.ts:14` intersects it in "for convenience", but no `jwt.sign` call sets `did`; the three helpers that prefer it (`bitcoin.routes.ts:17`, `logistics.routes.ts:27`, `order.routes.ts:27`) always fall through to `sub`.
-**Where:** `src/api/core/auth.ts` (`JwtPayload.did`, line 17), `src/api/types/express.d.ts` (line 14), the `jwt.sign` calls in `src/api/routes/identity.routes.ts`.
-**Fix:** Pam decides: drop `did` from `JwtPayload` (and the intersection, and the three prefer-`did` helpers), or set `did` at each sign site so the field is real. Type-only either way, but it changes what `req.user` advertises. Do not decide it in the same branch as the `clientId` declaration.
-**Decided (S45): set `did` at each sign site. Folded into B58, which closes this item.**
-**Priority:** Low. Found while fixing B40; the `clientId` half was fixed S44.
 
 ### B47. Reputation starting scores and the 500 maximum disagree with the formula
 **What:** A new identity's reputation row is seeded with the trust score (KYC 75, Nostr 35, anonymous 20: `identity.service.ts:43`, `:74` and `:359`, `DEFAULT_TRUST_SCORES`). The formula gives a blank record (base 50, no transactions, no ratings) times the multiplier: KYC 60, Nostr 50, anonymous 40. So the first recalculation moves a new KYC vendor from 75 to 60 and an anonymous one from 20 to 40. Separately, the formula's best possible score is (50 + 200 + 100) x 1.2 = 420 for KYC, so `maxScore` 500 can never be reached by the formula; only the old rating shortcut could pass 420. `actors_and_trust.md` stated both starting numbers.
@@ -804,13 +795,6 @@ US eliminating $800 de minimis for some corridors. Surface "expect duties" warni
 **Where:** `src/core/layer3-logistics/tracking.service.ts` (`handleDelivery`).
 **Fix:** park it. If it matters, a fourth database function in the style of 0001, 0003 and 0004 (Pam's decision, one item at a time).
 **Priority:** Low-Medium.
-
-### B58. A login token carries no `did`, so `getUserDid` refuses it (folds in B46)
-**What:** the login route signs access and refresh tokens with `sub` (the identity's DID), `type`, `clientId`, `tokenType` and `permissions`, and no `did`. The shared helper `getUserDid` (`src/api/core/utils.ts`) reads only `req.user.did`, so a real token gets 401 "User DID not found" on every route that uses it: disputes, governance and ratings. Orders, logistics and bitcoin have their own copies that read `did || sub`, so they work. The route test scripts sign a `did` claim themselves, which hid it. `JwtPayload.did` is declared but nothing sets it (that was B46). Found by the agent in D70, S45; a test pins the 401.
-**Where:** `src/api/routes/identity.routes.ts` (the five `jwt.sign` calls, refresh path included), `src/api/core/utils.ts` (`getUserDid`), `src/api/core/auth.ts`, the three local `getUserDid` copies.
-**Decided (Pam, S45, 5 Dec 2026): the permanent fix.** The login adds a `did` claim (the identity's DID, which it already has when it signs) at every sign site, so `JwtPayload.did` becomes real. `getUserDid` reads `did` and, for tokens issued before the change (access tokens are short-lived), falls back to `sub`; the fallback is removed once old tokens have expired. The three local copies are replaced by the shared helper. Tests: a token with `did` is accepted; one with only `sub` is accepted during the transition; one with neither is refused; the refresh path issues a token with `did`.
-**Class:** touches login, which the brief keeps from the agent. **Named exception granted by Pam, 8 Dec 2026:** the agent does it, Claude reads every line, Pam approves the merge. Its own commit, not folded into another item.
-**Priority:** High, before real users.
 
 ### D79. Vendor response and escalation are still separate writes
 **What:** left as they were by D70. `submitVendorResponse` writes the response, then the `vendor_responded` event, then runs auto-resolution: three steps, so a failure part-way leaves a stored response without its event or without a resolution. `escalateToArbitration` updates the dispute row to `arbitration` and ignores that update's error, so the `escalated` event is the reliable record and the row may not agree. D70 covers opening and resolving only.

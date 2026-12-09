@@ -8,18 +8,18 @@
  * response, then automatic resolution). Both are driven here through the real
  * router on a throwaway Express app with the in-memory stub.
  *
- * A note on the tokens. `identity.routes.ts` signs `sub`, `type`, `clientId`,
- * `tokenType` and `permissions` - and no `did` claim. `getUserDid` in
- * `api/core/utils.ts` reads `req.user.did`, so a token exactly as the login
- * route issues it is refused with 401 on this route (and on the other routes
- * that use `getUserDid`). That is a pre-existing bug, reported with this patch
- * and not fixed here; the last test in this file pins it. The other tests sign
- * a `did` claim too, the way `scripts/test-trust-routes.ts` does, so the
- * function's own errors can be exercised.
+ * A note on the tokens. Until B58, `identity.routes.ts` signed `sub`, `type`,
+ * `clientId`, `tokenType` and `permissions` and no `did`, and `getUserDid` in
+ * `api/core/utils.ts` read only `req.user.did`, so a token exactly as the login
+ * route issued it was refused with 401 on this route (and on the other routes
+ * that use `getUserDid`). B58 adds the claim at every sign site and makes
+ * `getUserDid` fall back to `sub`, so the last test in this file now pins the
+ * fallback: the token shape from before the change is accepted.
  *
- * What this does not prove: the live database, the SQL (Pam ran both functions
- * on it), or that a real login token reaches the handler at all - it does not,
- * today.
+ * What this does not prove: the live database or the SQL (Pam ran both
+ * functions on it). The token shape is covered: `identity-routes-did.test.ts`
+ * drives login and refresh, and the last test here accepts exactly what they
+ * issue.
  */
 
 import express from 'express';
@@ -61,7 +61,7 @@ function tokenFor(did: string): string {
   });
 }
 
-/** Exactly the claims `identity.routes.ts` signs: no `did`. */
+/** The claims `identity.routes.ts` signed before B58: no `did`. */
 function tokenAsIssued(did: string): string {
   return jwt.sign(
     {
@@ -216,11 +216,10 @@ describe('D70 the dispute routes map the functions errors', () => {
     expect(state.disputes).toHaveLength(0);
   });
 
-  it('REFUSES a token shaped exactly as the login route issues it, because getUserDid wants a did claim', async () => {
-    // Reported with this patch, not fixed here: identity.routes.ts signs no
-    // `did`, and getUserDid reads req.user.did. If this test starts failing
-    // with 201/409, the claim has been added or getUserDid now falls back to
-    // `sub` - update this test and the note in the file header.
+  it('ACCEPTS a token with no did claim, the shape the login route issued before B58', async () => {
+    // B58: getUserDid reads `did` and falls back to `sub`. Access tokens are
+    // short-lived, so a token issued before the change is still in the wild;
+    // this is the test that fails if the fallback is dropped too early.
     const state = makeState('delivered', {
       id: ORDER_ID,
       delivered_at: new Date(Date.now() - 60 * 60 * 1000).toISOString(),
@@ -229,9 +228,8 @@ describe('D70 the dispute routes map the functions errors', () => {
 
     const res = await fileDispute(state, tokenAsIssued(STUB_BUYER));
 
-    expect(res.status).toBe(401);
-    expect(res.body.error.code).toBe('UNAUTHORIZED');
-    expect(res.body.error.message).toMatch(/User DID not found/);
-    expect(state.disputes).toHaveLength(0);
+    expect(res.status).toBe(201);
+    expect(res.body.data.status).toBe('awaiting_vendor');
+    expect(state.disputes).toHaveLength(1);
   });
 });

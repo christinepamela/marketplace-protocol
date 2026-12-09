@@ -8,15 +8,11 @@ import { authenticate } from '../middleware/auth.middleware';
 import { BitcoinService } from '../../core/layer2-transaction/bitcoin.service';
 import { OrderService } from '../../core/layer2-transaction/order.service';
 import { ApiError, ErrorCode, toPaymentApiError } from '../core/errors';
+import { getUserDid } from '../core/utils';
 import type { Price } from '../../core/layer1-catalog/types';
 
 const router = Router();
 const requireAuth = authenticate();
-
-// Helper to get user DID from JWT
-function getUserDid(req: any): string {
-  return req.user?.did || req.user?.sub;
-}
 
 /**
  * @route   POST /api/v1/bitcoin/generate-address

@@ -10,6 +10,7 @@ import { EscrowService } from '../../core/layer2-transaction/escrow.service';
 import { authenticate } from '../middleware/auth.middleware';
 import { validateBody } from '../middleware/validation.middleware';
 import { ApiError, ErrorCode, toPaymentApiError } from '../core/errors';
+import { getUserDid } from '../core/utils';
 import { emitOrderEvent } from '../websocket/events';
 import { PaymentService } from '../../core/layer2-transaction/payment-router.service';
 import type {
@@ -21,11 +22,6 @@ import type {
 
 const router = Router();
 const requireAuth = authenticate();
-
-// Helper to get user DID from JWT (handles both 'did' and 'sub' fields)
-function getUserDid(req: any): string {
-  return req.user?.did || req.user?.sub;
-}
 
 // ============================================================================
 // VALIDATION SCHEMAS
