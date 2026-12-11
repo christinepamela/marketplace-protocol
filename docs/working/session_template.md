@@ -32,6 +32,8 @@ A session works in one of two modes. Say which one at the top of the handover.
 
 Rules that hold in both modes: Claude's clone is read-only, Pam runs all git, files reach Pam through attachments, and the standing docs are updated the same turn. In mode A, `agent_brief.md` governs the agent; read it before giving it a task, and update its track record after each merge. If the agent becomes unavailable mid-session, switch to mode B and note the switch in the handover.
 
+**Nothing goes public without Pam's say-so.** The GitHub repo is public. Claude never publishes, shares or links anything outside the conversation on its own: no artifact, no hosted page, no shared file, and no link of any kind in a commit message, patch, doc or brief. Commit messages that Claude gives Pam carry only `Co-Authored-By: Claude`: no session links, no URLs, no extra trailers, even when a tool reminder suggests them. (Added S46, after a session link reached a public commit message.)
+
 ---
 
 ## Template
@@ -98,3 +100,4 @@ Two blocks per session, not seven. Order by what can actually finish. Stop at 80
 - [ ] The handover copies nothing from a standing doc
 - [ ] Mode A: the agent track record and approved list in `agent_brief.md` match what merged
 - [ ] Work is committed and pushed, and the top commit hash is in the handover
+- [ ] No commit message, doc or brief written this session contains a link or anything private; nothing was published without Pam's say-so
