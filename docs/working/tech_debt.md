@@ -1,13 +1,13 @@
 # Tech Debt: open items
 
-**Last updated:** 2026-12-12 (Session 46)
+**Last updated:** 2026-12-12 (Session 47)
 **Closed items:** `../archive/tech_debt_archive.md`  |  **Companion docs:** `operations.md`, `troubleshooting.md`
 
 ---
 
 ## How to use this doc
 
-This file holds only what is still open. Check it before starting work, and add an item the same turn something is deferred. Check the highest ID in use before numbering a new one (tails: **B58, D82, R28**; B58 is archived).
+This file holds only what is still open. Check it before starting work, and add an item the same turn something is deferred. Check the highest ID in use before numbering a new one (tails: **B58, D85, R28**; B58 is archived).
 
 When an item is fixed, copy its block to `../archive/tech_debt_archive.md` with `✅ Fixed S<N>` and remove it here.
 
@@ -101,7 +101,6 @@ B = broken but shipped. D = deferred or partial. R = roadmap, not v1.
 | D63 | Seller-set advance (deposit) | Low, later |
 | D64 | Product visibility states differ from the spec | Low-Medium |
 | D65 | Reference client: clean-up and marketplace-entrepreneur tools | Medium |
-| D66 | Order timeline shows the raw `changed_by` string | Low |
 | D75 | Completing an order and releasing its escrow are two separate steps in `POST /orders/:id/complete` | Medium-High, before real funds |
 | D76 | `addProofOfDelivery` takes no caller, so B56's provider check does not cover it | Medium, before any proof-of-delivery route exists |
 | D77 | Every status change rewrites the order's timestamps through a JS Date and loses microseconds | Low |
@@ -111,6 +110,7 @@ B = broken but shipped. D = deferred or partial. R = roadmap, not v1.
 | D82 | `scripts/test-new-endpoints.ps1` holds a hardcoded login JWT, so the CI secret scan excludes that file | Low; the token expired on 2026-01-12 |
 | D83 | `products` takes 13 MB for 8 rows (images probably stored inside the rows) | Medium, before real use |
 | D84 | Test fixtures left in setup tables: two test sanctions entries, the test API key, placeholder governance signers | High, before real funds |
+| D85 | No logistics provider DID reaches the order timeline, so D66 cannot name a provider | Low |
 | D72 | The database holds test data: inventory, backup and cleanup before real funds | High, before real funds |
 | D73 | The database schema is not in the repo (no SQL files; functions exist only in Supabase) | Medium-High |
 | R1 | Provider pitches sellers (Scenario 4) | Roadmap |
@@ -770,12 +770,6 @@ US eliminating $800 de minimis for some corridors. Surface "expect duties" warni
 **What:** The formula uses the raw average, so a single 5-star rating gives the full 100-point rating bonus. Later: smooth small counts (for example, count the average only from 3 ratings, or pull it toward a prior).
 **Priority:** Roadmap. Found S44.
 
-### D66. The order timeline shows the raw `changed_by` string
-**What:** `GET /api/v1/orders/:id/history` returns `changedBy` as stored, and `OrderTimeline` renders the first 30 characters of it (`By: {change.changedBy.slice(0, 30)}...`). Since D57 that is a DID, so a buyer or vendor now sees `By: did:rangkai:buyer-1...` where it used to read `By: system`. The information is correct and more useful, but it is not readable, and every DID truncates at the same point.
-**Where:** `rangkai-marketplace/components/orders/OrderTimeline.tsx` (lines 79 to 81), fed by `src/api/routes/order.routes.ts` (`GET /:id/history`). Found while fixing D57, S45.
-**Fix (decided, Pam, S45):** role labels (Buyer, Seller, Logistics provider, Automatic), worked out in the marketplace by comparing `changed_by` with the order's `buyerDid`, `vendorDid` and `logisticsProviderId`. Anything starting `system:` shows as "Automatic (payment provider)" and the like; an old plain `system` row shows as "Automatic". The full DID stays visible to arbitrators. No names come from the protocol. D69 is merged (S45), so the `system:` prefixes exist and **D66 is ready for the agent** (class A, Pam to name it).
-**Priority:** Low. Cosmetic; the stored value is right.
-
 ### D75. Completing an order and releasing its escrow are two separate steps
 **What:** `POST /api/v1/orders/:id/complete` calls `completeOrder` (which sets the order `completed` and its `escrow_status` to `released`) and then, in a second call, `EscrowService.releaseEscrow`. If the second call fails, the order says the escrow is released while the escrow row is still `held`. Same pattern as D71 and D70. **The automatic path has the mirror problem:** `EscrowService.processAutoReleases` (run by the scheduler) releases only the escrow row when the hold has ended and the order is `delivered`; the order stays `delivered` with `escrow_status = held` and is never completed, so the two records disagree in the other direction. It also stops at the first failing release and skips the rest. Found S45 by reading the code; not observed in data.
 **Where:** `src/api/routes/order.routes.ts` (`POST /:id/complete`), `src/core/layer2-transaction/order.service.ts` (`completeOrder`), `escrow.service.ts` (`releaseEscrow`, `processAutoReleases`), `src/api/scheduler.ts` (line 129).
@@ -863,5 +857,11 @@ Destructive snippets also carry `-- DO NOT RUN without a backup`. **Test-data ke
 **Fix (decided, Pam, S45):** every function and schema change from now on is committed as `supabase/migrations/NNNN_name.sql` (the first is `0001_mark_order_paid_with_escrow.sql`; the Supabase command line expects timestamped names, so rename if it is ever adopted). Also a baseline schema: `supabase db dump` if Docker is installed, otherwise reconstructed from introspection output and labelled "reconstructed". So far Pam has pasted columns for six tables, constraints for all, triggers, security flags, policies, function names and row estimates; the baseline also needs columns for every table, indexes, grants and function definitions. **Limit:** the Supabase SQL editor returns at most 100 rows, which truncated the constraints, grants and indexes outputs. Baseline queries must be split (by table, by constraint type) or aggregated to one row per table.
 **Priority:** Medium-High.
 **Progress (S46):** the 170-snippet inventory is cleaned and mapped (`supabase/README.md`); `supabase/introspection/introspection_checks.sql` holds 17 read-only checks; `supabase/baseline/schema_export_2026-12-12.sql` holds the tables as Supabase reports them (not runnable). Pam also pasted the function list, the trigger list and the index list from the dashboard: **8 functions** (only `mark_order_paid_with_escrow`, `open_dispute_with_escrow` and `resolve_dispute_with_escrow` are in the repo; `boost_reputation_score`, `increment_product_stat`, `sync_product_to_index`, `update_api_keys_updated_at` and `update_updated_at_column` are not), **5 triggers** (`api_keys_updated_at_trigger`, `trigger_sync_product_to_index` on products after insert and update, and three `updated_at` triggers on identities, orders and products), and the full index list, including `one_accepted_standing_quote_per_product`. **Still needed:** the definitions of those five functions and five triggers, the policies and the grants, as read-only output from Pam (queries are in `46.md`); then Claude writes the baseline files marked "reconstructed".
+
+### D85. No logistics provider DID reaches the order timeline
+**What:** D66 names a status change by comparing `changed_by` with the order's buyer, vendor and `logisticsProviderId`. For an order placed in the app the third comparison never matches, and no logistics provider's DID can reach `order_status_log` today: `orders.logistics_provider_id` is written only by `markAsShipped`, and both app callers pass a tracking number and nothing else (`components/orders/OrderActions.tsx:69`, `app/vendor/orders/page.tsx:105`), so the column stays null for every app order; and the one route that would log a provider's own DID, `POST /orders/:id/deliver`, allows the provider branch only when `logistics_provider_id` equals the caller's DID (`src/api/routes/order.routes.ts:461`), which a null column never satisfies. So the timeline will say "Logistics provider" only if something else fills that column, and a provider whose delivery did land in the log would show as a shortened DID. Found while fixing D66, S47.
+**Where:** `rangkai-marketplace/lib/utils/order-actor.ts` and `app/orders/[id]/page.tsx` (the comparison), `orders.logistics_provider_id` written in `src/core/layer2-transaction/order.service.ts` (`markAsShipped`), read in `src/api/routes/order.routes.ts`.
+**Fix:** Give the page the provider's DID when it has the shipment: it already calls `sdk.logistics.getShipmentByOrder`, and `sdk.logistics.getProvider(shipment.provider_id)` returns a provider row whose `identity_did` the SDK type already carries, so the comparison can add that DID with no protocol change. At the source, the vendor's ship action should send the accepted quote's provider DID so `logistics_provider_id` is filled when the column is meant to hold it, which is also what B56's deliver branch reads. Not done under D66, whose decision names the three order fields only.
+**Priority:** Low. Cosmetic; it decides one label.
 
 **END OF OPEN TECH DEBT**

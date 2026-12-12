@@ -1,16 +1,19 @@
 /**
  * Order Timeline Component
- * Visual timeline of order status changes
+ * Visual timeline of order status changes. D66: the actor is named
+ * (Buyer, Seller, ...) instead of printed as a truncated DID.
  */
 
 import type { OrderStatusChange } from '@rangkai/sdk'
 import { CheckCircle2, Circle, XCircle } from 'lucide-react'
+import { describeActor, type OrderParties } from '@/lib/utils/order-actor'
 
 interface OrderTimelineProps {
   history: OrderStatusChange[]
+  order: OrderParties
 }
 
-export default function OrderTimeline({ history }: OrderTimelineProps) {
+export default function OrderTimeline({ history, order }: OrderTimelineProps) {
   // Sort by timestamp (newest first)
   const sortedHistory = [...history].sort((a, b) => 
     new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime()
@@ -77,8 +80,11 @@ export default function OrderTimeline({ history }: OrderTimelineProps) {
                 {formatTimestamp(change.timestamp)}
               </div>
               {change.changedBy && (
-                <div className="text-xs text-warm-gray font-mono">
-                  By: {change.changedBy.slice(0, 30)}...
+                <div
+                  className="text-xs text-warm-gray font-mono"
+                  title={change.changedBy}
+                >
+                  By: {describeActor(change.changedBy, order)}
                 </div>
               )}
               {change.reason && (

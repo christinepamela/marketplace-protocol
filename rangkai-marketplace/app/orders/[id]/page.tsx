@@ -367,7 +367,7 @@ export default function OrderDetailPage() {
           {/* Timeline */}
           <div className="bg-white border border-barely-beige p-6">
             <h2 className="text-lg font-medium mb-6">Order Timeline</h2>
-            <OrderTimeline history={history} />
+            <OrderTimeline history={history} order={order} />
           </div>
 
           {/* Actions */}

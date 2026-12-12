@@ -133,16 +133,19 @@ jobs:
             exit 1
           fi
 
-      - name: rangkai-marketplace tests (baseline 1 suite / 1 test)
+      - name: rangkai-marketplace tests (baseline 2 suites / 19 tests)
+        # D66 added __tests__/order-timeline-actor.test.tsx (18 tests), so
+        # this app's baseline moved from 1 suite / 1 test; the smoke test
+        # from B51 is still one of the two suites.
         working-directory: rangkai-marketplace
         run: |
           set -euo pipefail
           out=$(npx jest --silent --ci 2>&1) || { printf '%s\n' "$out" | tail -40; exit 1; }
           suites=$(printf '%s\n' "$out" | sed -n 's/^Test Suites: *\([0-9][0-9]*\) passed,.*/\1/p' | tail -1)
           tests=$(printf '%s\n' "$out" | sed -n 's/^Tests: *\([0-9][0-9]*\) passed,.*/\1/p' | tail -1)
-          echo "rangkai-marketplace jest: suites=$suites tests=$tests (baseline 1 / 1)"
-          if [ "$suites" != "1" ] || [ "$tests" != "1" ]; then
-            echo "::error::rangkai-marketplace test counts moved from the recorded baseline (1 suite / 1 test)"
+          echo "rangkai-marketplace jest: suites=$suites tests=$tests (baseline 2 / 19)"
+          if [ "$suites" != "2" ] || [ "$tests" != "19" ]; then
+            echo "::error::rangkai-marketplace test counts moved from the recorded baseline (2 suites / 19 tests)"
             exit 1
           fi
 
