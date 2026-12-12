@@ -2070,7 +2070,7 @@ WHERE sq.product_id IS NOT NULL
 
 ```sql
 -- Title:    Seed the sanctions list
--- Purpose:  Inserts 8 named sanctions_list rows (setup data the app reads). Keep until the schema baseline holds them.
+-- Purpose:  Inserts 8 named sanctions_list rows (setup data the app reads). Applied. Two of them, Islamic State of Iraq and Muammar Gaddafi Estate, were removed from the live list in S46 at Pam's request (D72 step 3), so the live list has 7 seeded rows; do not re-run this.
 -- Origin:   unknown
 -- In repo:  no
 -- Kind:     migration
