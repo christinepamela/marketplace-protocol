@@ -1,13 +1,13 @@
 # Tech Debt: open items
 
-**Last updated:** 2026-12-12 (Session 47)
+**Last updated:** 2026-12-13 (Session 47)
 **Closed items:** `../archive/tech_debt_archive.md`  |  **Companion docs:** `operations.md`, `troubleshooting.md`
 
 ---
 
 ## How to use this doc
 
-This file holds only what is still open. Check it before starting work, and add an item the same turn something is deferred. Check the highest ID in use before numbering a new one (tails: **B58, D85, R28**; B58 is archived).
+This file holds only what is still open. Check it before starting work, and add an item the same turn something is deferred. Check the highest ID in use before numbering a new one (tails: **B59, D85, R28**; B58 is archived).
 
 When an item is fixed, copy its block to `../archive/tech_debt_archive.md` with `✅ Fixed S<N>` and remove it here.
 
@@ -57,6 +57,7 @@ B = broken but shipped. D = deferred or partial. R = roadmap, not v1.
 | B54 | Both Next apps run `next@14.2.15`, which npm reports as vulnerable | Medium, before any public deploy |
 | B55 | About 22 tables have row-level security switched off (including `api_keys`, `disputes`, `bitcoin_vendor_payouts`, `treasury_movements`) | High, before any public deploy |
 | B57 | The logistics portal gate checks identity `type = kyc` only, not `verification_status` (both providers are `kyc` with `pending`) | Medium; checklist accepted for now, `verified` gate still to decide |
+| B59 | The SDK's `getProvider` returns a wrapper, not the provider, so shipping quotes show no provider name | Low-Medium |
 | D5 | No HS code on products | Medium-High |
 | D6 | Currency layer absent | Medium |
 | D7 | Provider rating field exists but isn't populated | Medium |
@@ -832,6 +833,12 @@ US eliminating $800 de minimis for some corridors. Surface "expect duties" warni
 **Direction (Pam, 8 Dec 2026): a manual individual check now, automated step by step later; use every simple automatic check that exists to help the person doing the manual one.** **Checklist accepted for now by Pam (8 Dec 2026);** also study how Shopify, Alibaba and similar global marketplaces onboard companies and logistics providers, and reuse what fits: *every provider:* legal name, government ID with a matching selfie, date of birth, country and address, email and phone confirmed by a code, sanctions and blacklist screening (the compliance service in `layer4-trust` and the `sanctions_checks` table already exist; check what lists it uses). *A company adds:* registration number and certificate checked against the country's company register (for example an open-data lookup), registered address, directors and owners, tax number checked where a public service exists, the company's website and proof the applicant controls it (a code in a DNS record or an email at the company domain, plus the domain's age). *Logistics adds:* insurance certificate and the licences for what it carries (freight forwarder, customs broker, air or sea). Each check is stored as one row in `verification_records` (it already has status, verified by, notes) and a person sets `verification_status = verified` when the list is complete; later each check can be replaced by an automatic one without changing the gate. This is a compliance question: before real funds, a compliance adviser should confirm what each country requires. Claude is not a lawyer.
 **Priority:** Medium, before real funds.
 
+### B59. The SDK's `getProvider` returns a wrapper, not the provider
+**What:** `GET /api/v1/logistics/providers/:id` answers with `getProviderStats`: `{ provider, active_shipments, completed_shipments, pending_quotes }`. The SDK's `getProvider` declares that it returns a `LogisticsProvider`, so its caller reads `business_name`, `average_rating` and `total_deliveries` one level too high and gets nothing. In the shipping quote selector every quote would show as "Logistics Provider" with no delivery count. Found S47 reviewing D85 by reading the code; not seen running.
+**Where:** `packages/sdk/src/modules/logistics.ts` (`getProvider`), `src/api/routes/logistics.routes.ts` (`GET /providers/:id`), `rangkai-marketplace/components/logistics/LogisticsProviderSelector.tsx`.
+**Fix:** Make `getProvider` return `.provider`, so it matches its declared type, and leave the endpoint as it is (public API). Add an SDK test with the real response shape. Check that no other caller reads the counts through `getProvider`.
+**Priority:** Low-Medium. A buyer choosing a quote cannot tell the providers apart by name.
+
 ### D72. Full Supabase database cleanup: test data, hardening and baseline, before real funds
 **What:** All current data is assumed to be test data. Pam confirms before anything is deleted. It includes the test order `f0215cb7-3349-40c2-aab8-1631ef0a4e25` and its empty-amount escrow row (B52), which stays until B52 and D71 are fixed and the D71 function has been tested on it. The statistics Pam pasted (`pg_stat_user_tables.n_live_tup`) show 0 rows for every table, yet `escrows` has a row: those numbers are stale, so the inventory must use exact `count(*)`. **Exact counts (Pam, 3 Dec 2026):** api_keys 1, arbitrators 0, bitcoin_payment_addresses 1, bitcoin_vendor_payouts 0, dispute_events 0, disputes 0, escrow_log 0, escrows 1, fee_distributions 0, governance_actions 12, governance_approvals 35, governance_proposals 23, governance_signers 3, historical_rates 3, identities 5, identity_status_log 0, logistics_performance 0, logistics_providers 2, milestones 0, order_status_log 9, orders 9, payments 0, product_index 6, product_inquiries 0, product_views 0, products 8, protocol_parameters 7, provider_favorites 0, quote_requests 12, ratings 0, refunds 0, reputation_proofs 0, reputations 5, sanctions_checks 3, sanctions_list 9, shipments 0, shipping_quotes 10, tax_rates 1, tracking_events 0, treasury_movements 6, verification_records 0. **Open for Pam:** the keep-list per table group. Likely keep (reference data or access): api_keys, protocol_parameters, sanctions_list, tax_rates, historical_rates, logistics_providers, governance_signers.
 **Where:** the database (Supabase, run in its SQL editor). Found S45.
@@ -861,7 +868,7 @@ Destructive snippets also carry `-- DO NOT RUN without a backup`. **Test-data ke
 ### D85. No logistics provider DID reaches the order timeline
 **What:** D66 names a status change by comparing `changed_by` with the order's buyer, vendor and `logisticsProviderId`. For an order placed in the app the third comparison never matches, and no logistics provider's DID can reach `order_status_log` today: `orders.logistics_provider_id` is written only by `markAsShipped`, and both app callers pass a tracking number and nothing else (`components/orders/OrderActions.tsx:69`, `app/vendor/orders/page.tsx:105`), so the column stays null for every app order; and the one route that would log a provider's own DID, `POST /orders/:id/deliver`, allows the provider branch only when `logistics_provider_id` equals the caller's DID (`src/api/routes/order.routes.ts:461`), which a null column never satisfies. So the timeline will say "Logistics provider" only if something else fills that column, and a provider whose delivery did land in the log would show as a shortened DID. Found while fixing D66, S47.
 **Where:** `rangkai-marketplace/lib/utils/order-actor.ts` and `app/orders/[id]/page.tsx` (the comparison), `orders.logistics_provider_id` written in `src/core/layer2-transaction/order.service.ts` (`markAsShipped`), read in `src/api/routes/order.routes.ts`.
-**Fix:** Give the page the provider's DID when it has the shipment: it already calls `sdk.logistics.getShipmentByOrder`, and `sdk.logistics.getProvider(shipment.provider_id)` returns a provider row whose `identity_did` the SDK type already carries, so the comparison can add that DID with no protocol change. At the source, the vendor's ship action should send the accepted quote's provider DID so `logistics_provider_id` is filled when the column is meant to hold it, which is also what B56's deliver branch reads. Not done under D66, whose decision names the three order fields only.
+**Fix:** Give the page the provider's DID when it has the shipment: it already calls `sdk.logistics.getShipmentByOrder`, and the provider's row carries `identity_did`, so the comparison can add that DID with no protocol change. Note that `sdk.logistics.getProvider` does not return the row itself: the endpoint answers `{ provider, active_shipments, ... }`, so the DID is at `.provider.identity_did` until B59 is fixed. At the source, the vendor's ship action should send the accepted quote's provider DID so `logistics_provider_id` is filled when the column is meant to hold it, which is also what the deliver route's provider branch reads. Not done under D66, whose decision names the three order fields only.
 **Priority:** Low. Cosmetic; it decides one label.
 
 **END OF OPEN TECH DEBT**

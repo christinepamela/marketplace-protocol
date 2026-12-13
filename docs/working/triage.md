@@ -73,10 +73,18 @@ Pam's decisions on 26 Nov S44 are recorded here; the tables below are the triage
 - **Merged at stage 2 this session (all reviewed by Claude, merged by Pam):** B51, D71 and B52 (one named exception), D68, D69, B56, D74, D70. D57 was merged earlier in S45.
 - **New items:** D72 to D79, B55 to B58. **B46 folded into B58.**
 - **D66 is ready for the agent** (D69 is merged). **Approved A list now:** B39, D39 (quote service only), D48, D66, plus D34 once Pam says yes.
-- **Merged S46:** B58 (`9b30592`, login adds a `did` claim) and D80 (`81a4048`, CI; first GitHub run still to be reported by Pam). The D82 wording patch is merged (`17f64a8`, docs only). Pollen's queue after these: D66 (held until Pam says go), D76, D79 (small part), plus D82 itself (which also removes the stale "expires" wording in the `ci.yml` comment and the D80 archive entry); D81 parts 1 and 2 and B39, D39, D48 are not yet assigned.
+- **Merged S46:** B58 (`9b30592`, login adds a `did` claim) and D80 (`81a4048`, CI; the first GitHub run passed, S47). The D82 wording patch is merged (`17f64a8`, docs only). Pollen's queue after these: D66 (held until Pam says go), D76, D79 (small part), plus D82 itself (which also removes the stale "expires" wording in the `ci.yml` comment and the D80 archive entry); D81 parts 1 and 2 and B39, D39, D48 are not yet assigned.
 - **Needs Pam's call:** B57 (`kyc` type versus `verified`), D75 and B33 (the release and dispute-window discussion), the policies decision (B55), D83 and D84. **D72 is done in S46** (backup, delete and sanctions scripts run by Pam; counts re-checked and matching; `supabase/README.md`). The backup schema `backup_2026_12` is to be dropped on or after 12 Jan 2027.
 - Baselines at `c8ec985`: root `tsc` 0, `rangkai-marketplace` `tsc` 14, `logistics-marketplace` `tsc` 8 (with `packages/sdk` built), root `npm test` 12 suites / 143 tests.
 - Baselines at `9b30592` (B58 merged) and unchanged at `81a4048` (D80 merged): the same `tsc` counts, root `npm test` 14 suites / 169 tests. CI (`.github/workflows/ci.yml`) asserts them on every push.
+
+---
+
+## Decisions, S47 (13 Dec): what merged
+
+- **D66 merged** (`92707c3`): the order timeline names the actor. New: **D85** (no logistics provider DID reaches the timeline) and **B59** (`getProvider` returns a wrapper), neither classed or assigned yet.
+- **Pollen is on hold** until the D73 baseline and a last database check are done (Pam). Then D76, the D79 small part and D82 itself. D81 parts 1 and 2, B39, D39 and D48 are not yet assigned.
+- Baselines at `92707c3`: root `tsc` 0, `rangkai-marketplace` `tsc` 14, `logistics-marketplace` `tsc` 8 (with `packages/sdk` built), root `npm test` 14 suites / 169 tests, `rangkai-marketplace` `npm test` 2 suites / 19 tests, `logistics-marketplace` 1 / 1.
 
 ---
 

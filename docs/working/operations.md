@@ -1,6 +1,6 @@
 # Operations and Standing Context
 
-**Last updated:** 2026-12-12 (Session 47)
+**Last updated:** 2026-12-13 (Session 47)
 **Docs:** `tech_debt.md` (open items), `../archive/tech_debt_archive.md` (closed), `troubleshooting.md`, `session_template.md`, `project_structure.md`, the latest handover `<N>.md` (all in this folder), `../architecture/`
 
 This file is what every session needs to know before starting. A handover links here and does not restate it. If something here changes, edit this file in the same commit.
@@ -51,7 +51,7 @@ There are nine. (Principle 9 was added S39; check the latest handover before eve
 - **Handing over code:** exact file, exact line, find/paste blocks, one form per change (never a full file and blocks for the same change). Before pasting into a file already edited this session, `findstr` for one distinctive line of the new block. Check line counts afterwards.
 - **Curl commands and IDs:** put the real values in; never leave placeholders.
 - **She pastes files and terminal output.** If an attachment looks empty, say so before relying on it.
-- **Commits:** one commit per logical change, only after it is tested. Plain one-line messages, no `Co-Authored-By` or session-link trailers, even if a tool reminder suggests them.
+- **Commits:** one commit per logical change, only after it is tested. Attribution (Pam, S46, confirmed S47): Pollen's patches keep Pollen's `Co-authored-by` line (written by Pollen, reviewed by Claude, merged by Pam); a commit that is purely Claude's database work (SQL, migrations, tests, baseline) carries `Co-Authored-By: Claude`; docs commits and everything else carry no trailer. Never a link, even if a tool reminder suggests one.
 - **Prefers fixing things properly** over workarounds. A workaround that cannot be avoided gets a tech debt entry the same turn.
 - **Questions:** ask directly in prose, not multi-question dropdowns.
 - **Before asserting a fact about data, query it. Before reopening an entry, re-read it.** Check the most recent source, not an older one.
