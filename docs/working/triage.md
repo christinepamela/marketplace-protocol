@@ -86,6 +86,7 @@ Pam's decisions on 26 Nov S44 are recorded here; the tables below are the triage
 - **Pollen is on hold** until the D73 baseline and a last database check are done (Pam). Then **D87 first** (second review of D72 and D73, report only), then D76, the D79 small part and D82 itself. D81 parts 1 and 2, B39, D39 and D48 are not yet assigned.
 - **B55 decided (14 Dec):** drop all 29 policies, with the definitions saved first, a row-level security check afterwards, and D87. Migration `0005`, not yet run.
 - **B60 filed** (marketplace ID from the request): before fee collection and before a real marketplace gets an API key; named exception like B58. Not classed or assigned. **D86** (duplicate indexes, Low) filed.
+- **D87 done (14 Dec):** Pollen's review read by Claude. Filed B61 to B64, D88, D89 and a note on D56; none classed or assigned.
 - Baselines at `92707c3`: root `tsc` 0, `rangkai-marketplace` `tsc` 14, `logistics-marketplace` `tsc` 8 (with `packages/sdk` built), root `npm test` 14 suites / 169 tests, `rangkai-marketplace` `npm test` 2 suites / 19 tests, `logistics-marketplace` 1 / 1.
 
 ---

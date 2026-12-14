@@ -59,6 +59,10 @@ B = broken but shipped. D = deferred or partial. R = roadmap, not v1.
 | B57 | The logistics portal gate checks identity `type = kyc` only, not `verification_status` (both providers are `kyc` with `pending`) | Medium; checklist accepted for now, `verified` gate still to decide |
 | B59 | The SDK's `getProvider` returns a wrapper, not the provider, so shipping quotes show no provider name | Low-Medium |
 | B60 | The marketplace ID is taken from the request, not from the API key | High, before fee collection and before a real marketplace gets a key |
+| B61 | A Nostr identity is marked verified without proof that the caller holds the key | High, before any public deploy |
+| B62 | New anonymous and Nostr identities can sell and order at once; order routes do not check the order permission | Medium-High |
+| B63 | One request limit covers every route, and it does not allow for a proxy | High, before any public deploy |
+| B64 | The order completion route accepts a user ID that is a plain word | Low-Medium |
 | D5 | No HS code on products | Medium-High |
 | D6 | Currency layer absent | Medium |
 | D7 | Provider rating field exists but isn't populated | Medium |
@@ -114,7 +118,9 @@ B = broken but shipped. D = deferred or partial. R = roadmap, not v1.
 | D84 | Test fixtures left in setup tables: two test sanctions entries, the test API key, placeholder governance signers | High, before real funds |
 | D85 | No logistics provider DID reaches the order timeline, so D66 cannot name a provider | Low |
 | D86 | Eleven indexes duplicate a unique index on the same column | Low |
-| D87 | Pollen second-reviews Claude's D72 and D73 work | Next, before Pollen's other items |
+| D87 | Pollen second-reviews Claude's D72 and D73 work | Done (S47); closes at the S47 close |
+| D88 | The `payments` table is never written, and one payout method names a table that does not exist | Medium, before real funds |
+| D89 | The database tests cannot be repeated from the repo alone | Low-Medium |
 | D72 | The database holds test data: inventory, backup and cleanup before real funds | High, before real funds |
 | D73 | The database schema is not in the repo (no SQL files; functions exist only in Supabase) | Medium-High |
 | R1 | Provider pitches sellers (Scenario 4) | Roadmap |
@@ -602,6 +608,7 @@ D40 (link a quote to the RFQ it answers with `quote_request_id`) fixes the first
 ### D56. A buyer cannot dispute an order that never arrives
 **What:** `openDispute` requires status `delivered`. The state machine allows disputes from `confirmed`, `shipped` and others. Non-receipt disputes are therefore only possible on orders marked delivered.
 **Where:** `dispute.service.ts` (line 34), `VALID_STATE_TRANSITIONS`.
+**Also (S47, D87):** automatic release requires `delivered` too, so an order that is paid and never shipped keeps its escrow held with no date that ends it, and nothing reports an escrow past its release date. Decide both with the path above.
 **Fix:** Pam to decide the pre-delivery path and the window after delivery.
 **Priority:** Medium-High.
 
@@ -889,10 +896,47 @@ Destructive snippets also carry `-- DO NOT RUN without a backup`. **Test-data ke
 **Open, to settle before building (Claude, S47):** the check above acts only on requests made with an API key, and today none of the three writes is made that way. Sign-up has no authentication at all, the apps send a login token and no key, and product and order creation need a logged-in user, so a key alone is refused. The login token's `clientId` comes from the sign-up body. So the design has to say how sign-up proves which marketplace it came from (most likely: the marketplace's server sends its key), and have product and order take the ID from the token. No code issues API keys yet; that belongs with the registry (D50).
 **Priority:** High. Before marketplace fees are collected (D50, D51) and before any real marketplace gets an API key.
 
+### B61. A Nostr identity is marked verified without proof of the key
+**What:** registration accepts the Nostr data as given and sets the status to `verified`; no signature is checked. Found by Pollen, confirmed by Claude, S47.
+**Where:** `identity.routes.ts` (register), `identity.service.ts` (`getInitialVerificationStatus`).
+**Fix:** require a signed challenge before marking the identity verified. Related: D58.
+**Priority:** High, before any public deploy.
+
+### B62. New identities can sell and order at once
+**What:** anonymous and Nostr registration is open and returns permission to list products and place orders, with no value or volume limit by identity type. The order routes check only that there is a login, not the order permission. Found by Pollen, confirmed by Claude, S47.
+**Where:** `identity.routes.ts`, `order.routes.ts`.
+**Fix:** Pam to decide what an unproven identity may do (for example buy but not sell, or limits), then enforce it. Related: D55.
+**Priority:** Medium-High.
+
+### B63. One request limit for every route, and no proxy setting
+**What:** a single limiter (default 100 requests an hour) covers the whole API; the stricter and looser limiters are unused. `trust proxy` is not set, so behind a proxy all callers share one allowance. Found by Pollen, confirmed by Claude, S47.
+**Where:** `src/api/index.ts`, `ratelimit.middleware.ts`.
+**Fix:** set `trust proxy` for the real hosting, and give the money and sign-up routes their own limits.
+**Priority:** High, before any public deploy.
+
+### B64. Order completion accepts a user ID that is a plain word
+**What:** the route that completes an order lets through a caller whose ID is the word used for automatic actions. Registration cannot produce such an ID, but the check does not belong in a public route. Found by Pollen, confirmed by Claude, S47.
+**Where:** `order.routes.ts` (`POST /:id/complete`).
+**Fix:** remove the exception; automatic release calls the service directly. Do with D75.
+**Priority:** Low-Medium.
+
+### D88. The `payments` table is never written
+**What:** the only code that writes `payments` has no caller, so the table stays empty for every order and cannot be used to reconcile money. `executeVendorPayout` writes to `vendor_payouts`, which does not exist (the table is `bitcoin_vendor_payouts`); it has no caller either. Found by Pollen, confirmed by Claude, S47.
+**Where:** `payment.service.ts`, `payment-router.service.ts`.
+**Fix:** decide whether payments are recorded (then write the row in the same database step as the escrow) or remove the table and the dead code.
+**Priority:** Medium, before real funds.
+
+### D89. The database tests cannot be repeated from the repo alone
+**What:** the function tests copy one live test order, so on a database built from the baseline they stop at "test order not found", and the results of the nine D73 queries are not in the repo. Found by Pollen, S47.
+**Where:** `supabase/tests/`, `supabase/introspection/`.
+**Fix:** add a small test fixture script, and commit the query results (definitions only, no rows) if Pam agrees.
+**Priority:** Low-Medium.
+
 ### D87. Pollen second-reviews Claude's D72 and D73 work
 **What:** the D72 cleanup scripts and the D73 baseline were written by Claude and run or committed by Pam without a second reader. Pam (S47): Pollen reviews them before it continues with its other items.
 **Where:** `supabase/cleanup/d72_01..03`, `supabase/README.md` (revisions), `supabase/baseline/0000_reconstructed_baseline.sql`, `supabase/introspection/d73_*.sql`, and the B55 files `supabase/migrations/0005_drop_policies.sql`, `undo/0005_drop_policies.undo.sql`, `tests/0005_drop_policies.check.sql`.
 **Fix:** a written report, no patch. No access to the live database and no service key; anything that needs the live database is written as a read-only query for Pam. To check: build the baseline on a local Postgres with stand-ins for Supabase's roles and `auth` functions; compare it with `baseline/schema_export_2026-12-12.sql`, which came from the dashboard independently; say what the baseline and the nine queries leave out; try `0005`, its check and its undo there; read the D72 scripts for anything the backup missed or a delete that reached further than intended (they have already run); and check the counts in the README against the scripts.
 **Priority:** Next for Pollen, before D76, D79 and D82.
+**Result (S47, 14 Dec 2026):** report delivered and read by Claude. The baseline builds and matches the dashboard export; the saved policies match the live ones; `0005`, its check and its undo behaved. Live is PostgreSQL 17.6 and `service_role` bypasses row-level security (Pam's queries), now part of the `0005` check. The D72 delete script did not back up or count every table a cascade could reach (Claude's miss); Pam's exact counts of 3 Dec show 0 rows in `payments`, `refunds`, `fee_distributions`, `milestones`, `shipments` and `tracking_events`, so nothing was lost there. The June test order has no `paid` history row because the B52 route wrote the order directly. No database change needed for the `pg_stat_statements` views in schema `extensions`: PostgreSQL hides other users' SQL text from a role without `pg_read_all_stats`. The `supabase_admin` defaults are the known limit (`troubleshooting.md`). Follow-ups: B61 to B64, D88, D89, and a note on D56.
 
 **END OF OPEN TECH DEBT**
