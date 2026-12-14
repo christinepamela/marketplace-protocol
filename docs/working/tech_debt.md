@@ -58,6 +58,7 @@ B = broken but shipped. D = deferred or partial. R = roadmap, not v1.
 | B55 | About 22 tables have row-level security switched off (including `api_keys`, `disputes`, `bitcoin_vendor_payouts`, `treasury_movements`) | High, before any public deploy |
 | B57 | The logistics portal gate checks identity `type = kyc` only, not `verification_status` (both providers are `kyc` with `pending`) | Medium; checklist accepted for now, `verified` gate still to decide |
 | B59 | The SDK's `getProvider` returns a wrapper, not the provider, so shipping quotes show no provider name | Low-Medium |
+| B60 | The marketplace ID is taken from the request, not from the API key | High, before fee collection and before a real marketplace gets a key |
 | D5 | No HS code on products | Medium-High |
 | D6 | Currency layer absent | Medium |
 | D7 | Provider rating field exists but isn't populated | Medium |
@@ -113,6 +114,7 @@ B = broken but shipped. D = deferred or partial. R = roadmap, not v1.
 | D84 | Test fixtures left in setup tables: two test sanctions entries, the test API key, placeholder governance signers | High, before real funds |
 | D85 | No logistics provider DID reaches the order timeline, so D66 cannot name a provider | Low |
 | D86 | Eleven indexes duplicate a unique index on the same column | Low |
+| D87 | Pollen second-reviews Claude's D72 and D73 work | Next, before Pollen's other items |
 | D72 | The database holds test data: inventory, backup and cleanup before real funds | High, before real funds |
 | D73 | The database schema is not in the repo (no SQL files; functions exist only in Supabase) | Medium-High |
 | R1 | Provider pitches sellers (Scenario 4) | Roadmap |
@@ -359,6 +361,7 @@ Interacts with B20: weight bounds are the one matcher filter with no graceful-de
 **Rule from now on:** every migration that creates a table ends with `alter table <name> enable row level security;`, and `supabase/tests/0002_lock_down_public_schema.check.sql` is re-run after it. New tables get no anon access by default after 0002, so a forgotten line fails closed. The check cannot see roles other than `postgres`: if it still shows default privileges for `supabase_admin`, that needs a separate look.
 **Priority:** High, before any public deploy and before real funds. It does not depend on Pollen's work (the backend uses `service_role`), so it can be done before or after it. The anon key is unused by the code and not shipped by the apps, and an attacker also needs the project URL, so the risk is latent; but a leak of the anon key would hand over the API key table. Fix as migration `0002` once Pam gives the go-ahead. Found S45.
 **Status (S46):** the dashboard shows every table with row-level security on (migration `0002` did it). Still open: the existing policies. With no table privileges for `anon` and `authenticated` they are inert, but some are probably the old permissive ones from the first schema scripts. Next step: Pam runs the "policies in full" check (`supabase/introspection/introspection_checks.sql`, SQL 157), Claude lists each policy, and Pam decides per table: drop it or rewrite it. The decision changes nothing today; it matters the day anything beyond `service_role` is allowed to read a table.
+**Decided (Pam, S47, 14 Dec 2026): drop all 29 (option A),** with three safeguards: (1) the definitions are saved in the repo first (`supabase/undo/0005_drop_policies.undo.sql`); (2) a read-only check afterwards shows row-level security still on for every table, since dropping a policy is not turning row-level security off (`supabase/tests/0005_drop_policies.check.sql`); (3) Pollen reviews Claude's D72 and D73 work before its next item (D87). Migration `supabase/migrations/0005_drop_policies.sql` is written and tried on a local Postgres; it refuses to run if the live policies differ from the saved ones. **Not yet run on the live database.**
 
 ### D5. No HS code on products
 **What:** Required for international shipping.
@@ -878,5 +881,18 @@ Destructive snippets also carry `-- DO NOT RUN without a backup`. **Test-data ke
 **Where:** the live database; `supabase/baseline/0000_reconstructed_baseline.sql` reproduces them.
 **Fix:** A migration that drops the eleven. Re-check each pair just before writing it.
 **Priority:** Low. Nothing is wrong at today's size.
+
+### B60. The marketplace ID is taken from the request, not from the API key
+**What:** an API key records its marketplace (`api_keys.client_id`), and `authenticateApiKey` puts it on `req.clientId`, but no route reads it. The `clientId` on sign-up, product and order is whatever the request body says, so any caller can label a row as any marketplace's. Fees are attributed by that ID (`fee.service.ts`, today only a log line). Found S47.
+**Where:** `src/api/middleware/auth.middleware.ts`, `identity.routes.ts` (register, and the tokens it signs), `catalog.routes.ts` and `order.routes.ts` (create).
+**Fix (Pam, S47):** read `req.clientId` and reject a body whose `clientId` differs, with a test that sends a different `clientId` and expects the request to fail. It touches sign-up, product and order routes and the auth path, so it is treated like B58: named exception, and the second reviewer reads every line.
+**Open, to settle before building (Claude, S47):** the check above acts only on requests made with an API key, and today none of the three writes is made that way. Sign-up has no authentication at all, the apps send a login token and no key, and product and order creation need a logged-in user, so a key alone is refused. The login token's `clientId` comes from the sign-up body. So the design has to say how sign-up proves which marketplace it came from (most likely: the marketplace's server sends its key), and have product and order take the ID from the token. No code issues API keys yet; that belongs with the registry (D50).
+**Priority:** High. Before marketplace fees are collected (D50, D51) and before any real marketplace gets an API key.
+
+### D87. Pollen second-reviews Claude's D72 and D73 work
+**What:** the D72 cleanup scripts and the D73 baseline were written by Claude and run or committed by Pam without a second reader. Pam (S47): Pollen reviews them before it continues with its other items.
+**Where:** `supabase/cleanup/d72_01..03`, `supabase/README.md` (revisions), `supabase/baseline/0000_reconstructed_baseline.sql`, `supabase/introspection/d73_*.sql`, and the B55 files `supabase/migrations/0005_drop_policies.sql`, `undo/0005_drop_policies.undo.sql`, `tests/0005_drop_policies.check.sql`.
+**Fix:** a written report, no patch. No access to the live database and no service key; anything that needs the live database is written as a read-only query for Pam. To check: build the baseline on a local Postgres with stand-ins for Supabase's roles and `auth` functions; compare it with `baseline/schema_export_2026-12-12.sql`, which came from the dashboard independently; say what the baseline and the nine queries leave out; try `0005`, its check and its undo there; read the D72 scripts for anything the backup missed or a delete that reached further than intended (they have already run); and check the counts in the README against the scripts.
+**Priority:** Next for Pollen, before D76, D79 and D82.
 
 **END OF OPEN TECH DEBT**

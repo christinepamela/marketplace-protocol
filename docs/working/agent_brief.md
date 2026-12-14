@@ -72,9 +72,11 @@ Rangkai is an open protocol for cross-border small-business B2B trade: federated
 | 1 | Pam names the item. You propose a patch. | B37, B39 |
 | 2 | Same, and you also update `tech_debt.md` and the archive in the patch | Start here once an item at Level 1 has passed review |
 | 3 | You may choose a low-risk item yourself, from the pre-approved list only (stage 2, granted by Pam 26 Nov S44) | **Pre-approved list: B39, D39 (quote service only), D48** (B46, B17, B44, D57, B51, D68 and D69 are done; B56 and D74 were assigned one at a time by Pam, S45). Added by Pam, S45. Pam approved this list on 26 Nov S44 from the triage (`docs/working/triage.md`); it grows only when Pam adds to it |
-| Human decision first | Do not start without Pam | B26 to B28, B31 to B35, **B42, B43, B45 and B47** (reputation design: decided in principle S44; Pam and Claude split it into branches before an agent starts), B50 (scheduler shutdown), B52, D70 and D71 (named exception below), D58, D59, D60, D62, D63, anything touching a key, a payout or the council |
+| Human decision first | Do not start without Pam | B26 to B28, B31 to B35, **B42, B43, B45 and B47** (reputation design: decided in principle S44; Pam and Claude split it into branches before an agent starts), B50 (scheduler shutdown), B52, **B60** (marketplace ID; named exception like B58, every line read), D70 and D71 (named exception below), D58, D59, D60, D62, D63, anything touching a key, a payout or the council |
 
 Anything not listed: ask.
+
+**Next assignment (Pam, S47):** D87, a review of Claude's database work, report only. It comes before any other item.
 
 ## Named exceptions (granted by Pam)
 
