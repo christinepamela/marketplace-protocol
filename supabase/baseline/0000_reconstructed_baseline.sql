@@ -1369,7 +1369,7 @@ alter table public.treasury_movements enable row level security;
 alter table public.verification_records enable row level security;
 
 -- ---------------------------------------------------------------------------
--- Policies, as they are on the live database (B55: decision to tighten or drop is open)
+-- Policies, as they were on 13 Dec 2026 (B55: migration 0005 drops them)
 -- ---------------------------------------------------------------------------
 create policy "Participants can view escrows" on public.escrows
   as permissive for select to public
