@@ -20,6 +20,9 @@ from (
          (select count(*) from information_schema.role_table_grants
           where table_schema = 'public' and grantee in ('anon', 'authenticated'))
   union all
+  select 'service_role does not bypass row-level security',
+         (select count(*) from pg_roles where rolname = 'service_role' and not rolbypassrls)
+  union all
   select 'tables service_role cannot read',
          (select count(*) from pg_class
           where relnamespace = 'public'::regnamespace and relkind in ('r', 'p')
