@@ -1,6 +1,6 @@
 # supabase/
 
-Everything about the Supabase database that lives in the repo. **The live database is the source of truth.** Until the schema baseline exists (D73), this folder is a record and a set of tools, not a way to rebuild the database.
+Everything about the Supabase database that lives in the repo. **The live database is the source of truth.** `baseline/0000_reconstructed_baseline.sql` rebuilds the schema (not the data) on a new, empty database; everything else here is a record and a set of tools.
 
 Rules that hold here: Claude cannot run anything on Supabase. Pam runs every query in the Supabase SQL editor (as the `postgres` role, without RLS) and pastes the result back. Anything that deletes or drops data is marked DO NOT RUN without a backup. Every SQL file starts with the six-line header (Title, Purpose, Origin, In repo, Kind, Verdict).
 
@@ -15,7 +15,7 @@ Rules that hold here: Claude cannot run anything on Supabase. Pam runs every que
 | `inventory/` | The 23 old editor snippets worth keeping (schema and migration history, already applied, never to be re-run). |
 | `history/` | Two early schema scripts that start with `DROP TABLE ... CASCADE`. Kept as a record only. DO NOT RUN. |
 | `cleanup/` | The D72 test-data cleanup, run on 12 Dec 2026: backup, delete, sanctions. The repo copies keep `c_commit = false`; the real run was done on an edited copy in the editor. |
-| `baseline/` | A reference export of the live schema (tables only). Not runnable. |
+| `baseline/` | `0000_reconstructed_baseline.sql` builds the schema on a new, empty database (never on the live one). `schema_export_2026-12-12.sql` is the dashboard's table export, kept for reference, not runnable. |
 
 ## Revisions
 
@@ -30,7 +30,11 @@ To read it: `git show c6783b2:supabase/inventory/sql_snippets_raw.md`.
 3. Why: the raw list mixed schema history with throwaway look-ups and 17 snippets that delete or drop data (one an unscoped `DELETE FROM logistics_providers`, two `TRUNCATE ... CASCADE`). Anyone running the wrong one by accident could wipe the marketplace, and nobody could tell which snippets mattered.
 4. The numbering is kept for traceability only. **"SQL n" always means the Rev 1 name.** New scripts are named by file, not by number (`d72_01_backup.sql`, and so on). The table below says where each old number went.
 5. The test-data cleanup ran on 12 Dec 2026. A backup of 15 tables went into the schema `backup_2026_12` first, and the counts matched table by table. Then, by the dry run that preceded the real run: 7 old test orders, their 7 status-log rows, 5 rejected or buyer-RFQ shipping quotes, 12 quote requests, 23 governance proposals with their 35 approvals, 12 actions and 6 treasury movements, and the unused SatsFleet Express test account (identity, provider, reputation) were deleted. Two sanctions entries were removed at Pam's request: Islamic State of Iraq and Muammar Gaddafi Estate. Kept: the four working test accounts and all 8 products, the two paid test orders (`f0215cb7`, which the dispute tests copy, and `e1016ba3`) with their escrows, 5 standing shipping quotes, and all setup tables.
-6. Not yet done: the schema baseline (D73), tightening policies (B55), and dropping the backup schema (it holds copies of the identity rows, including password hashes, so it must not stay long).
+6. Not yet done when this was written: the schema baseline (D73, done in Rev 3), tightening policies (B55), and dropping the backup schema (it holds copies of the identity rows, including password hashes, so it must not stay long).
+
+**Rev 3, S47 (13 Dec 2026), D73.** The schema baseline was added. Pam ran nine read-only queries (`introspection/d73_baseline_queries.sql` for Q1 to Q8, `introspection/d73_q9_columns.sql` for Q9) and Claude rebuilt `baseline/0000_reconstructed_baseline.sql` from the results. It was tried on a local Postgres 19 with stand-ins for Supabase's roles and `auth` functions: the nine queries then returned the same as on the live database (functions, triggers, policies, table and function grants, indexes, constraints, columns), and the tests for 0001, 0003 and 0004 and the check for 0002 passed. Expected differences: the newer Postgres also lists not-null constraints, and `supabase_admin`'s default privileges and two Supabase-managed extensions are left to Supabase. It has not been run on a real Supabase project.
+
+To build a new database: run the baseline once, then any migration numbered 0005 or higher, in order. Migrations 0001 to 0004 are already inside it. It holds no data, so settings rows (protocol parameters, tax rates, sanctions list and the like) have to be added separately.
 
 ## Where each old snippet went
 
