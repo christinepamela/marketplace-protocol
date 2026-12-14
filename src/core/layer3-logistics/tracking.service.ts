@@ -172,11 +172,30 @@ export class ShipmentService {
   /**
    * Add proof of delivery (photo hash or signature)
    * Automatically marks shipment as delivered
+   *
+   * D76: takes the caller and runs the same provider check as updateStatus
+   * (B56) before anything is written - the proof hash and delivered status,
+   * the tracking event, and the order walk in handleDelivery.
    */
   async addProofOfDelivery(
     shipmentId: string,
-    proofData: Buffer
+    proofData: Buffer,
+    actor: ShipmentActor
   ): Promise<Shipment> {
+    // Get current shipment
+    const { data: currentShipment, error: getError } = await this.supabase
+      .from('shipments')
+      .select('*')
+      .eq('id', shipmentId)
+      .single();
+
+    if (getError || !currentShipment) {
+      throw new Error('Shipment not found');
+    }
+
+    // D76: check the caller before anything is written, not after.
+    await this.assertProviderMayUpdate(currentShipment, actor);
+
     // Generate SHA-256 hash of proof data
     const hash = createHash('sha256').update(proofData).digest('hex');
 

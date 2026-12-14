@@ -106,7 +106,6 @@ B = broken but shipped. D = deferred or partial. R = roadmap, not v1.
 | D64 | Product visibility states differ from the spec | Low-Medium |
 | D65 | Reference client: clean-up and marketplace-entrepreneur tools | Medium |
 | D75 | Completing an order and releasing its escrow are two separate steps in `POST /orders/:id/complete` | Medium-High, before real funds |
-| D76 | `addProofOfDelivery` takes no caller, so B56's provider check does not cover it | Medium, before any proof-of-delivery route exists |
 | D77 | Every status change rewrites the order's timestamps through a JS Date and loses microseconds | Low |
 | D78 | The delivery scan walks a `paid` order in three separate writes (a failure on step 2 or 3 leaves it half-way) | Low-Medium |
 | D79 | Vendor response and escalation to arbitration are still separate, partly unchecked writes | Medium |
@@ -762,12 +761,6 @@ US eliminating $800 de minimis for some corridors. Surface "expect duties" warni
 **Where:** `src/api/routes/order.routes.ts` (`POST /:id/complete`), `src/core/layer2-transaction/order.service.ts` (`completeOrder`), `escrow.service.ts` (`releaseEscrow`, `processAutoReleases`), `src/api/scheduler.ts` (line 129).
 **Fix (proposed):** a third kind of database function in the same style as D71 and D70 (one transaction: order, escrow, `escrow_log`, `order_status_log`), called with `supabase.rpc`, used by both the buyer's completion and the automatic release. Needs Pam's decision first because it is the normal release path and B33 (when the hold ends) sits next to it. Not on the agent's list.
 **Priority:** Medium-High, before real funds. Related: D71, D70, B33.
-
-### D76. `addProofOfDelivery` takes no caller
-**What:** `ShipmentService.addProofOfDelivery` also reaches `handleDelivery`, and after D74 that walks a `paid` order three steps. It takes no caller, so B56's provider check does not cover it. No route calls it today (only `scripts/test-layer3.ts:377` and the D68/D74 test), so it is not reachable over HTTP. Found by the agent in S45, accepted by Claude.
-**Where:** `src/core/layer3-logistics/tracking.service.ts` (`addProofOfDelivery`), `scripts/test-layer3.ts`.
-**Fix:** `addProofOfDelivery(id, proof, actor: ShipmentActor)` with the same `assertProviderMayUpdate` call as `updateStatus`; update the three call sites; tests like B56's. Normal stage-2 work for the agent, and it must be done before anyone adds a proof-of-delivery route.
-**Priority:** Medium.
 
 ### D77. Status changes lose timestamp microseconds
 **What:** `OrderService.updateStatus` reads each timestamp (`paid_at`, `shipped_at` and so on) as a JS `Date` and writes it back, so a value stored with microseconds loses them on any status change. Reasoned from the code, not seen in data. D74 is the first path where a paid order goes through it three times. Only matters if something compares those timestamps exactly (for example escrow release times against `paid_at`).

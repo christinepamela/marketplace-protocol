@@ -185,7 +185,10 @@ describe('D68/D74 a delivery scan moves the order through updateStatus', () => {
     state.shipments.push(makeShipment());
     const service = new ShipmentService(createStubClient(state));
 
-    await service.addProofOfDelivery(SHIPMENT, Buffer.from('signed pod'));
+    await service.addProofOfDelivery(SHIPMENT, Buffer.from('signed pod'), {
+      did: STUB_PROVIDER_DID,
+      identityType: 'kyc',
+    });
 
     expect(transitions(state)).toEqual([
       ['paid', 'confirmed'],
@@ -290,7 +293,10 @@ describe('D68/D74 a delivery scan moves the order through updateStatus', () => {
     state.shipments.push(makeShipment());
     const service = new ShipmentService(createStubClient(state));
 
-    await service.addProofOfDelivery(SHIPMENT, Buffer.from('signed pod'));
+    await service.addProofOfDelivery(SHIPMENT, Buffer.from('signed pod'), {
+      did: STUB_PROVIDER_DID,
+      identityType: 'kyc',
+    });
 
     expect(transitions(state)).toEqual([['shipped', 'delivered']]);
     expect(state.order_status_log[0].changed_by).toBe(ACTOR);

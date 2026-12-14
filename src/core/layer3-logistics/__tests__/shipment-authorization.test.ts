@@ -22,6 +22,7 @@
  * Supabase driver, or concurrency between two callers.
  */
 
+import { createHash } from 'crypto';
 import {
   ShipmentService,
   ShipmentForbiddenError,
@@ -88,6 +89,7 @@ function expectNothingWritten(state: StubState): void {
   expect(state.shipments).toHaveLength(1);
   expect(state.shipments[0].status).toBe('in_transit');
   expect(state.shipments[0].current_location).toBe('Kuala Lumpur');
+  expect(state.shipments[0].proof_of_delivery_hash).toBeNull();
   expect(state.tracking_events).toHaveLength(0);
   expect(state.orders).toHaveLength(1);
   expect(state.orders[0].id).toBe(STUB_ORDER);
@@ -310,5 +312,167 @@ describe('B56 POST /shipments/:id/cancel', () => {
 
     expect(state.shipments[0].status).toBe('delivered');
     expect(state.tracking_events).toHaveLength(0);
+  });
+});
+
+// D76: addProofOfDelivery reached handleDelivery (and after D74 walks a
+// `paid` order three steps) with no check of who was calling. It now takes
+// the same ShipmentActor as updateStatus and runs assertProviderMayUpdate
+// before anything is written.
+const PROOF = Buffer.from('signed pod');
+const PROOF_HASH = createHash('sha256').update(PROOF).digest('hex');
+
+function podWith(state: StubState, actor: ShipmentActor) {
+  return new ShipmentService(createStubClient(state)).addProofOfDelivery(
+    STUB_SHIPMENT,
+    PROOF,
+    actor
+  );
+}
+
+describe('D76 ShipmentService.addProofOfDelivery', () => {
+  it("lets the shipment's own KYC provider record proof of delivery", async () => {
+    const state = stateWithShipment();
+
+    const shipment = await podWith(state, PROVIDER);
+
+    expect(shipment.proof_of_delivery_hash).toBe(PROOF_HASH);
+    expect(state.shipments[0].proof_of_delivery_hash).toBe(PROOF_HASH);
+    expect(state.shipments[0].status).toBe('delivered');
+    expect(state.tracking_events).toHaveLength(1);
+    expect(state.tracking_events[0].status).toBe('delivered');
+    expect(state.tracking_events[0].notes).toBe('Proof of delivery recorded');
+    // The order walk is unchanged: a shipped order logs one change.
+    expect(state.orders[0].status).toBe('delivered');
+    expect(state.order_status_log).toHaveLength(1);
+    expect(state.order_status_log[0].changed_by).toBe('system:tracking');
+  });
+
+  it('refuses the provider when its token is not a KYC identity', async () => {
+    const state = stateWithShipment();
+
+    await expect(
+      podWith(state, { did: STUB_PROVIDER_DID, identityType: 'nostr' })
+    ).rejects.toBeInstanceOf(ShipmentForbiddenError);
+
+    expectNothingWritten(state);
+  });
+
+  it('refuses an identity with no type at all, as an API-key token has', async () => {
+    const state = stateWithShipment();
+
+    await expect(
+      podWith(state, { did: STUB_PROVIDER_DID })
+    ).rejects.toBeInstanceOf(ShipmentForbiddenError);
+
+    expectNothingWritten(state);
+  });
+
+  it('refuses another provider, even a KYC one', async () => {
+    const state = stateWithShipment();
+
+    await expect(podWith(state, OTHER_PROVIDER)).rejects.toBeInstanceOf(
+      ShipmentForbiddenError
+    );
+
+    expectNothingWritten(state);
+  });
+
+  it('refuses the buyer', async () => {
+    const state = stateWithShipment();
+
+    await expect(podWith(state, BUYER)).rejects.toBeInstanceOf(
+      ShipmentForbiddenError
+    );
+
+    expectNothingWritten(state);
+  });
+
+  it('refuses the vendor', async () => {
+    const state = stateWithShipment();
+
+    await expect(podWith(state, VENDOR)).rejects.toBeInstanceOf(
+      ShipmentForbiddenError
+    );
+
+    expectNothingWritten(state);
+  });
+
+  it('refuses an anonymous identity', async () => {
+    const state = stateWithShipment();
+
+    await expect(podWith(state, ANONYMOUS)).rejects.toBeInstanceOf(
+      ShipmentForbiddenError
+    );
+
+    expectNothingWritten(state);
+  });
+
+  it('refuses a stranger on a paid order, leaving the three-step walk undone', async () => {
+    // D74: a paid order would go confirmed -> shipped -> delivered. A refused
+    // caller must not start that walk.
+    const state = makeState('paid', {
+      payment_status: 'completed',
+      escrow_status: 'held',
+    });
+    state.shipments.push(makeShipment());
+
+    await expect(podWith(state, BUYER)).rejects.toBeInstanceOf(
+      ShipmentForbiddenError
+    );
+
+    expect(state.shipments).toHaveLength(1);
+    expect(state.shipments[0].status).toBe('in_transit');
+    expect(state.shipments[0].proof_of_delivery_hash).toBeNull();
+    expect(state.tracking_events).toHaveLength(0);
+    expect(state.orders).toHaveLength(1);
+    expect(state.orders[0].status).toBe('paid');
+    expect(state.order_status_log).toHaveLength(0);
+  });
+
+  it('refuses everyone when the shipment has no provider', async () => {
+    const state = stateWithShipment({ provider_id: null });
+
+    await expect(podWith(state, PROVIDER)).rejects.toBeInstanceOf(
+      ShipmentForbiddenError
+    );
+
+    expect(state.shipments[0].status).toBe('in_transit');
+    expect(state.shipments[0].proof_of_delivery_hash).toBeNull();
+    expect(state.tracking_events).toHaveLength(0);
+  });
+
+  it('refuses everyone when the provider row is gone', async () => {
+    const state = stateWithShipment();
+    state.logistics_providers = [];
+
+    await expect(podWith(state, PROVIDER)).rejects.toBeInstanceOf(
+      ShipmentForbiddenError
+    );
+
+    expectNothingWritten(state);
+  });
+
+  it('authorizes before any write, so a stranger gets 403 not a written proof', async () => {
+    const state = stateWithShipment({ status: 'delivered' });
+
+    await expect(podWith(state, BUYER)).rejects.toBeInstanceOf(
+      ShipmentForbiddenError
+    );
+
+    expect(state.shipments[0].status).toBe('delivered');
+    expect(state.shipments[0].proof_of_delivery_hash).toBeNull();
+    expect(state.tracking_events).toHaveLength(0);
+  });
+
+  it('throws Shipment not found for an unknown shipment id', async () => {
+    const state = stateWithShipment();
+    const service = new ShipmentService(createStubClient(state));
+
+    await expect(
+      service.addProofOfDelivery('no-such-shipment', PROOF, PROVIDER)
+    ).rejects.toThrow('Shipment not found');
+
+    expectNothingWritten(state);
   });
 });

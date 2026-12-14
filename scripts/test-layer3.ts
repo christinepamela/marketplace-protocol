@@ -376,7 +376,8 @@ async function testLayer3() {
   const proofData = Buffer.from('delivery_signature_' + Date.now());
   const deliveredShipment = await trackingService.addProofOfDelivery(
     shipment.id,
-    proofData
+    proofData,
+    { did: testProviderDid, identityType: 'kyc' }
   );
   console.log('✅ Proof of delivery added');
   console.log('   Status:', deliveredShipment.status);
