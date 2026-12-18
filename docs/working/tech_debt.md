@@ -1,6 +1,6 @@
 # Tech Debt: open items
 
-**Last updated:** 2026-12-14 (Session 47)
+**Last updated:** 2026-12-18 (Session 48)
 **Closed items:** `../archive/tech_debt_archive.md`  |  **Companion docs:** `operations.md`, `troubleshooting.md`
 
 ---
@@ -108,7 +108,7 @@ B = broken but shipped. D = deferred or partial. R = roadmap, not v1.
 | D75 | Completing an order and releasing its escrow are two separate steps in `POST /orders/:id/complete` | Medium-High, before real funds |
 | D77 | Every status change rewrites the order's timestamps through a JS Date and loses microseconds | Low |
 | D78 | The delivery scan walks a `paid` order in three separate writes (a failure on step 2 or 3 leaves it half-way) | Low-Medium |
-| D79 | Vendor response and escalation to arbitration are still separate, partly unchecked writes | Medium |
+| D79 | Vendor response and escalation to arbitration are still separate writes; `logEvent` ignores its insert error | Medium |
 | D81 | Finish B58: fix the 17 test-script tokens, the last inline DID lookup, then drop the `sub` fallback | Low; after old tokens have expired |
 | D82 | `scripts/test-new-endpoints.ps1` holds a hardcoded login JWT, so the CI secret scan excludes that file | Low; the token expired on 2026-01-12 |
 | D83 | `products` takes 13 MB for 8 rows (images probably stored inside the rows) | Medium, before real use |
@@ -775,9 +775,9 @@ US eliminating $800 de minimis for some corridors. Surface "expect duties" warni
 **Priority:** Low-Medium.
 
 ### D79. Vendor response and escalation are still separate writes
-**What:** left as they were by D70. `submitVendorResponse` writes the response, then the `vendor_responded` event, then runs auto-resolution: three steps, so a failure part-way leaves a stored response without its event or without a resolution. `escalateToArbitration` updates the dispute row to `arbitration` and ignores that update's error, so the `escalated` event is the reliable record and the row may not agree. D70 covers opening and resolving only.
+**What:** left as they were by D70, apart from one part fixed in S48. `submitVendorResponse` writes the response, then the `vendor_responded` event, then runs auto-resolution: three steps, so a failure part-way leaves a stored response without its event or without a resolution. `logEvent` still ignores its insert error. Since S48 `escalateToArbitration` checks its update error and throws `Failed to escalate dispute: <message>` before logging `escalated`, so the event is written only when the row really moved. What remains from that failure: the throw makes it visible, it does not repair it - the response, the status `under_review` and the `vendor_responded` event are already saved, a retry is refused (`submitVendorResponse` accepts only `awaiting_vendor`), and no API path moves a dispute stuck at `under_review` on. D70 covers opening and resolving only.
 **Where:** `src/core/layer4-trust/dispute.service.ts` (`submitVendorResponse`, `escalateToArbitration`).
-**Fix:** at least check the update error in `escalateToArbitration` (class A, small). Make the vendor response one database function in the style of 0001, 0003 and 0004 if Pam wants it; fold it into D60 if D60 rebuilds the flow first.
+**Fix:** make the vendor response, its event and the escalation one database function in the style of 0001, 0003 and 0004, and give a dispute stuck at `under_review` after a failed escalation a way forward, or fold it into D60 if D60 rebuilds the flow first. Checking `logEvent`'s insert error belongs in the same change.
 **Priority:** Medium.
 
 ### D81. Finish B58: script tokens, the last inline lookup, and the `sub` fallback

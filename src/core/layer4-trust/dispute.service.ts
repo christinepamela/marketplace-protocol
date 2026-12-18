@@ -354,19 +354,24 @@ export class DisputeService {
    *
    * `actor` is recorded in the `escalated` event (D70): the automatic path
    * passes `SYSTEM_DISPUTE_ACTOR`, and an arbiter or a person ruling passes
-   * their own DID. The dispute row still moves to `arbitration`; that write is
-   * unchanged by D70 and its error is still not checked, so the event - not
-   * the row - is the reliable record of the escalation.
+   * their own DID. The dispute row moves to `arbitration` with
+   * `requires_arbitration` set true, and the update's error is checked (D79):
+   * a failed update throws before the event is logged, so the `escalated`
+   * event is written only when the row really moved.
    */
   async escalateToArbitration(
     disputeId: string,
     reason: string,
     actor: string
   ): Promise<void> {
-    await this.supabase
+    const { error } = await this.supabase
       .from('disputes')
       .update({ status: 'arbitration', requires_arbitration: true })
       .eq('id', disputeId);
+
+    if (error) {
+      throw new Error(`Failed to escalate dispute: ${error.message}`);
+    }
 
     await this.logEvent(disputeId, 'escalated', actor, reason);
   }

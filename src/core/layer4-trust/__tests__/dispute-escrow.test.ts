@@ -683,8 +683,8 @@ describe('D70 the stub models the tables', () => {
     const client = createStubClient(state) as any;
 
     // Neither is in valid_status or valid_resolution, so the real table would
-    // reject the write; `escalateToArbitration` ignores its update error, so a
-    // typo there would fail silently against the real database.
+    // reject the write. Since D79 `escalateToArbitration` checks its update
+    // error, so a typo there would fail loudly instead of silently.
     const badStatus = await client.from('disputes').insert({
       dispute_number: 'DIS-X-001',
       status: 'escalated',
@@ -711,5 +711,104 @@ describe('D70 the stub models the tables', () => {
     expect(() =>
       client.from('dispute_events').insert({ dispute_id: 'd', type: 'opened' })
     ).toThrow(/dispute_events has no column "type"/);
+  });
+});
+
+
+describe('D79 escalateToArbitration checks its update error', () => {
+  const REASON = 'Conflicting evidence from both parties';
+  const UPDATE_ERROR = { code: 'XX000', message: 'deadlock detected' };
+
+  it('rejects with the failure message, logs no escalated event and leaves the row unchanged', async () => {
+    const state = resolvable({ status: 'under_review' });
+    const client = createStubClient(state, {
+      updateError: { table: 'disputes', error: UPDATE_ERROR },
+    });
+    const service = new DisputeService(client);
+
+    await expect(
+      service.escalateToArbitration(STUB_DISPUTE_ID, REASON, SYSTEM_DISPUTE_ACTOR)
+    ).rejects.toThrow('Failed to escalate dispute: deadlock detected');
+
+    expect(state.dispute_events).toHaveLength(0);
+    expect(state.disputes[0].status).toBe('under_review');
+    expect(state.disputes[0].requires_arbitration).toBe(false);
+  });
+
+  it('moves the row to arbitration and logs one escalated event with the actor and reason', async () => {
+    const state = resolvable({ status: 'under_review' });
+    const service = new DisputeService(createStubClient(state));
+
+    await service.escalateToArbitration(STUB_DISPUTE_ID, REASON, SYSTEM_DISPUTE_ACTOR);
+
+    expect(state.disputes[0].status).toBe('arbitration');
+    expect(state.disputes[0].requires_arbitration).toBe(true);
+    expect(state.dispute_events).toHaveLength(1);
+    expect(state.dispute_events[0]).toMatchObject({
+      dispute_id: STUB_DISPUTE_ID,
+      event_type: 'escalated',
+      actor_did: SYSTEM_DISPUTE_ACTOR,
+      description: REASON,
+    });
+  });
+
+  it('rejects submitVendorResponse when escalation fails, leaving the row under_review with vendor_responded logged', async () => {
+    const state = resolvable(
+      {
+        dispute_type: 'quality',
+        evidence: { photo_urls: ['https://example.com/buyer.jpg'] },
+        status: 'awaiting_vendor',
+      },
+      { status: 'disputed' }
+    );
+    // Only the escalation's update fails; storing the response succeeds.
+    const client = createStubClient(state, {
+      updateError: {
+        table: 'disputes',
+        payload: { status: 'arbitration' },
+        error: UPDATE_ERROR,
+      },
+    });
+    const service = new DisputeService(client);
+
+    await expect(
+      service.submitVendorResponse({
+        dispute_id: STUB_DISPUTE_ID,
+        vendor_did: STUB_VENDOR,
+        response_text: 'The units were fine when they left us',
+        counter_evidence: { photo_urls: ['https://example.com/vendor.jpg'] },
+      })
+    ).rejects.toThrow('Failed to escalate dispute: deadlock detected');
+
+    expect(state.disputes[0].status).toBe('under_review');
+    expect(state.disputes[0].requires_arbitration).toBe(false);
+    expect(state.disputes[0].vendor_response).toMatchObject({
+      response_text: 'The units were fine when they left us',
+    });
+    expect(state.dispute_events).toHaveLength(1);
+    expect(state.dispute_events[0]).toMatchObject({
+      dispute_id: STUB_DISPUTE_ID,
+      event_type: 'vendor_responded',
+      actor_did: STUB_VENDOR,
+      description: 'Vendor submitted response',
+    });
+    expect(state.dispute_events.some(e => e.event_type === 'escalated')).toBe(false);
+  });
+});
+
+describe('D79 the stub checks constraints on update too', () => {
+  it('refuses an update to a dispute status valid_status forbids and leaves the row unchanged', async () => {
+    const state = makeState('disputed');
+    state.disputes.push(makeDispute());
+    const client = createStubClient(state) as any;
+
+    const refused = await client
+      .from('disputes')
+      .update({ status: 'escalated' })
+      .eq('id', STUB_DISPUTE_ID);
+
+    expect(refused.error.code).toBe('23514');
+    expect(refused.error.message).toMatch(/disputes|check constraint/);
+    expect(state.disputes[0].status).toBe('awaiting_vendor');
   });
 });

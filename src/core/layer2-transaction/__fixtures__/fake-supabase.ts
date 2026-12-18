@@ -35,6 +35,10 @@
  *   `dispute_events.dispute_id` are both nullable (`resolve_dispute_with_escrow`
  *   refuses a dispute with no order, RK404), and `disputes.status` defaults to
  *   `'open'` although the function always writes `'awaiting_vendor'`.
+ *   D79 (18 December 2026, S48) re-ran both selects plus `pg_indexes` for
+ *   both tables: the column lists are unchanged, and the only unique
+ *   indexes are the two primary keys and `disputes_dispute_number_key`,
+ *   all enforced here.
  * - `escrows`: Pam's read-only list of the real columns, recorded in B52
  *   (`tech_debt.md`): id, order_id, amount, status, rules, held_at,
  *   release_scheduled_at, released_at, refunded_at, dispute_id. The INSERT and
@@ -281,7 +285,8 @@ export class FakeQuery implements PromiseLike<{ data: any; error: any }> {
   constructor(
     private table: string,
     private store: Row[],
-    private nextId: () => string
+    private nextId: () => string,
+    private options: StubOptions = {}
   ) {}
 
   private checkColumn(method: string, column: string): void {
@@ -341,6 +346,29 @@ export class FakeQuery implements PromiseLike<{ data: any; error: any }> {
     const rows = this.store.filter(row => this.filters.every(fn => fn(row)));
 
     if (this.mode === 'update') {
+      // D79. A database error aborts the update and changes nothing.
+      const injected = this.options.updateError;
+      if (
+        injected &&
+        injected.table === this.table &&
+        (!injected.payload ||
+          Object.entries(injected.payload).every(
+            ([key, value]) => this.payload?.[key] === value
+          ))
+      ) {
+        return { data: null, error: injected.error };
+      }
+      // The same check constraints as on insert: the new row is what the
+      // table would test, so a bad status in an update is refused too.
+      for (const row of rows) {
+        const violation = checkConstraintViolation(this.table, {
+          ...row,
+          ...this.payload,
+        });
+        if (violation) {
+          return { data: null, error: violation };
+        }
+      }
       rows.forEach(row => Object.assign(row, this.payload));
       return { data: this.wantSingle ? rows[0] ?? null : rows, error: null };
     }
@@ -379,6 +407,17 @@ export interface StubOptions {
    * an error it does not recognise.
    */
   rpcError?: { code: string; message: string };
+  /**
+   * D79. Make an `update` on one table fail and change nothing, the way a
+   * database error aborts the write. `payload`, when given, limits the
+   * failure to an update whose payload matches every key given: the vendor
+   * response's own update must succeed while the escalation's fails.
+   */
+  updateError?: {
+    table: string;
+    payload?: Row;
+    error: { code: string; message: string };
+  };
 }
 
 /**
@@ -507,7 +546,7 @@ export function createStubClient(
     from(table: string) {
       const store = (state as unknown as Record<string, Row[]>)[table];
       if (!store) throw new Error(`stub: unknown table "${table}"`);
-      return new FakeQuery(table, store, () => `${table}-${++counter}`);
+      return new FakeQuery(table, store, () => `${table}-${++counter}`, options);
     },
     async rpc(name: string, args: Row) {
       if (
