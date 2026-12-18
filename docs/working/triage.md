@@ -92,6 +92,14 @@ Pam's decisions on 26 Nov S44 are recorded here; the tables below are the triage
 
 ---
 
+## Decisions, S48 (18 and 19 Dec): what merged
+
+- **D79 small part merged** (`935c34f`): `escalateToArbitration` checks its update error and throws before it logs `escalated`. D79 itself stays open (the vendor response is still three separate writes, `logEvent` ignores its insert error, and a failed escalation leaves a dispute at `under_review` with the retry refused; no API path moves it on).
+- **D82 decided (Pam, 18 Dec): option (a).** The script reads its token from an environment variable; no literal token; the CI scan exclusion and the stale "expires" wording go. D82 is next for Pollen. D81 parts 1 and 2, B39, D39 and D48 are not yet assigned.
+- Baselines at `935c34f`: root `tsc` 0, `rangkai-marketplace` `tsc` 14, `logistics-marketplace` `tsc` 8 (with `packages/sdk` built), root `npm test` 14 suites / 185 tests (`92707c3` and `66258b0` had 169 and 181), `rangkai-marketplace` `npm test` 2 suites / 19 tests, `logistics-marketplace` 1 / 1.
+
+---
+
 ## The 99 items
 
 | ID | Item | Class | Reason |
