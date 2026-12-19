@@ -54,16 +54,9 @@ jobs:
           # High-confidence shapes only, so test fixtures and placeholders stay
           # quiet: live Stripe keys, GitHub tokens, AWS keys, private key
           # blocks, and JWT literals (a Supabase service key is a JWT).
-          #
-          # One path is excluded: scripts/test-new-endpoints.ps1 line 4 holds a
-          # hardcoded dev-API JWT for a KYC identity (issued 2025-12-12,
-          # expires 2026-01-12), which predates this workflow. It is a test
-          # token signed by the local dev secret, not a vendor key, and it is
-          # inert once it expires. Reported to Pam as a finding with a proposed
-          # item: delete the literal and this exclusion. Nothing else is
-          # excluded, so a secret anywhere else still fails the run.
+          # Every file is scanned; nothing is excluded.
           pattern='sk_live_[A-Za-z0-9]{10,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}|^-----BEGIN [A-Z ]*PRIVATE KEY-----|eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.'
-          if git grep -n -I -E "$pattern" -- . ':(exclude)scripts/test-new-endpoints.ps1'; then
+          if git grep -n -I -E "$pattern" -- .; then
             echo "::error::a possible secret is committed; see the lines above"
             exit 1
           fi

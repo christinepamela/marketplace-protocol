@@ -1,6 +1,6 @@
 # Tech Debt: open items
 
-**Last updated:** 2026-12-18 (Session 48)
+**Last updated:** 2026-12-19 (Session 48)
 **Closed items:** `../archive/tech_debt_archive.md`  |  **Companion docs:** `operations.md`, `troubleshooting.md`
 
 ---
@@ -110,7 +110,6 @@ B = broken but shipped. D = deferred or partial. R = roadmap, not v1.
 | D78 | The delivery scan walks a `paid` order in three separate writes (a failure on step 2 or 3 leaves it half-way) | Low-Medium |
 | D79 | Vendor response and escalation to arbitration are still separate writes; `logEvent` ignores its insert error | Medium |
 | D81 | Finish B58: fix the 17 test-script tokens, the last inline DID lookup, then drop the `sub` fallback | Low; after old tokens have expired |
-| D82 | `scripts/test-new-endpoints.ps1` holds a hardcoded login JWT, so the CI secret scan excludes that file | Low; the token expired on 2026-01-12 |
 | D83 | `products` takes 13 MB for 8 rows (images probably stored inside the rows) | Medium, before real use |
 | D84 | Test fixtures left in setup tables: two test sanctions entries, the test API key, placeholder governance signers | High, before real funds |
 | D85 | No logistics provider DID reaches the order timeline, so D66 cannot name a provider | Low |
@@ -784,12 +783,6 @@ US eliminating $800 de minimis for some corridors. Surface "expect duties" warni
 **What:** B58 (S46) puts `did` in every token and makes `getUserDid` fall back to `sub` for older tokens. Three things remain. (1) 17 `TokenManager.generateToken` calls in eight `scripts/` files (`diagnose-websocket.ts`, `test-catalog-routes.ts`, `test-governance-routes.ts`, `test-identity-routes.ts`, `test-logistics-routes.ts`, `test-order-routes.ts`, `test-trust-routes.ts`, `test-websocket.ts`) sign only `sub`; they work only because of the fallback (`as any` hides most from the compiler), so they must sign `did` before the fallback goes. (2) `order.routes.ts` line 147 still has its own inline lookup, `(req.user as any)?.did || req.user!.sub`; it should call `getUserDid`. (3) When every token issued before the B58 deploy has expired (the access token lives `JWT_EXPIRY`, 24h in `.env.example`; the refresh token lives `JWT_REFRESH_EXPIRY`, check the deployed value), remove the `sub` fallback in `getUserDid` and in the refresh route (`payload.did ?? payload.sub`). `sub` itself stays: catalog and identity routes compare `req.user?.sub` directly.
 **Where:** `scripts/` (eight files), `src/api/routes/order.routes.ts`, `src/api/core/utils.ts`, `src/api/routes/identity.routes.ts`.
 **Fix:** parts 1 and 2 now (class A, small); part 3 after the refresh lifetime has passed, with the B58 test that pins the fallback changed to pin the refusal.
-**Priority:** Low.
-
-### D82. `scripts/test-new-endpoints.ps1` holds a hardcoded login token
-**What:** line 4 of `scripts/test-new-endpoints.ps1` hardcodes a JWT for a KYC identity (`did:rangkai:aeb78760-25ae-4b31-bc87-99e6ec2a5bb7`), issued 2025-12-12 and expired on 2026-01-12 (decoded: iat 2025-12-13T04:23Z, exp 2026-01-12T04:23Z), signed with the local dev secret. It sits in the repo, so the CI secret scan added by D80 has to exclude that one file; every other file is scanned, and the reason is written in the workflow. Found while building D80 and not fixed there, because it is a separate change.
-**Where:** `scripts/test-new-endpoints.ps1` line 4; the exclusion in `.github/workflows/ci.yml`.
-**Fix:** delete the literal and have the script sign its own token the way the other `scripts/` files do (D81 gives them the `did` claim), then remove the exclusion from the workflow. The token is already dead: every request the script sends carries it as a `Bearer` header and is rejected with 401 today, so the literal has to be replaced before the workflow exclusion can go.
 **Priority:** Low.
 
 ### D83. `products` takes 13 MB for 8 rows

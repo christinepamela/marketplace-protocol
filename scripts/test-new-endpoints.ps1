@@ -1,7 +1,18 @@
 # Test New Logistics Endpoints
 # PowerShell script to test the 5 new routes
 
-$TOKEN = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJkaWQiOiJkaWQ6cmFuZ2thaTphZWI3ODc2MC0yNWFlLTRiMzEtYmM4Ny05OWU2ZWMyYTViYjciLCJzdWIiOiJkaWQ6cmFuZ2thaTphZWI3ODc2MC0yNWFlLTRiMzEtYmM4Ny05OWU2ZWMyYTViYjciLCJ0eXBlIjoia3ljIiwiaWF0IjoxNzY1NTk5ODI1LCJleHAiOjE3NjgxOTE4MjV9.cR03aJnlh_26r_0dWG90v8U59Bvw_deFXAP7GgT_CmU"
+# D82: no token is stored in this file. Set RANGKAI_TEST_TOKEN in the
+# environment first (a token from scripts/generate-token.js, signed with the
+# local JWT_SECRET); the script stops below if it is empty.
+$TOKEN = $env:RANGKAI_TEST_TOKEN
+if ([string]::IsNullOrWhiteSpace($TOKEN)) {
+    Write-Host "RANGKAI_TEST_TOKEN is not set." -ForegroundColor Red
+    Write-Host "Generate a token with: node scripts/generate-token.js (needs JWT_SECRET in .env), then set it before running this script."
+    Write-Host "From Windows cmd:"
+    Write-Host "  set RANGKAI_TEST_TOKEN=<token>"
+    Write-Host "  powershell -ExecutionPolicy Bypass -File scripts\test-new-endpoints.ps1"
+    exit 1
+}
 $BASE_URL = "http://localhost:3000/api/v1"
 $HEADERS = @{
     "Authorization" = "Bearer $TOKEN"
