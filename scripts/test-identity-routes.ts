@@ -100,6 +100,7 @@ async function runTests() {
   // Generate auth token for authenticated tests
   authToken = TokenManager.generateToken({
     sub: testDID,
+    did: testDID,
     type: 'anonymous',
     permissions: ['identity:read', 'identity:write', 'identity:verify'],
   });

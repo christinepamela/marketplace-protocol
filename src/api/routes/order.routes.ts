@@ -144,7 +144,7 @@ router.get(
   async (req, res, next) => {
     try {
       const { id } = req.params;
-      const userDid = (req.user as any)?.did || req.user!.sub;
+      const userDid = getUserDid(req);
       const orderService = new OrderService(req.supabase);
 
       const order = await orderService.getOrderById(id);
