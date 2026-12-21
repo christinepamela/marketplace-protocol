@@ -96,6 +96,7 @@ Pam's decisions on 26 Nov S44 are recorded here; the tables below are the triage
 
 - **D79 small part merged** (`935c34f`): `escalateToArbitration` checks its update error and throws before it logs `escalated`. D79 itself stays open (the vendor response is still three separate writes, `logEvent` ignores its insert error, and a failed escalation leaves a dispute at `under_review` with the retry refused; no API path moves it on).
 - **D82 decided (Pam, 18 Dec): option (a), then merged** (`bf3c2f6`, 19 Dec; CI green on it, Pam). The script reads its token from `RANGKAI_TEST_TOKEN`; no literal token is stored; the CI secret scan no longer excludes any file. D82 is archived. Nothing is assigned to Pollen yet; D81 parts 1 and 2, B39, D39 and D48 are the open candidates.
+- **Housekeeping, 21 Dec:** Pam removed all 14 of Pollen's finished worktrees and 15 local branches; `main` is the only worktree and branch left. Recorded as D91 in `tech_debt.md` with the checks used. Pollen's own scratch folder is being cleared for Rangkai files only (Pam, 21 Dec); the OUTBOX patches stay. CI #21 on `c340b44` is green.
 - Baselines at `bf3c2f6` (unchanged since `935c34f`; D82 touched no `src/`): root `tsc` 0, `rangkai-marketplace` `tsc` 14, `logistics-marketplace` `tsc` 8 (with `packages/sdk` built), root `npm test` 14 suites / 185 tests (`92707c3` and `66258b0` had 169 and 181), `rangkai-marketplace` `npm test` 2 suites / 19 tests, `logistics-marketplace` 1 / 1.
 
 ---

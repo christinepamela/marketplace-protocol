@@ -1,13 +1,13 @@
 # Tech Debt: open items
 
-**Last updated:** 2026-12-19 (Session 48)
+**Last updated:** 2026-12-21 (Session 48)
 **Closed items:** `../archive/tech_debt_archive.md`  |  **Companion docs:** `operations.md`, `troubleshooting.md`
 
 ---
 
 ## How to use this doc
 
-This file holds only what is still open. Check it before starting work, and add an item the same turn something is deferred. Check the highest ID in use before numbering a new one (tails: **B64, D90, R28**; B58 is archived).
+This file holds only what is still open. Check it before starting work, and add an item the same turn something is deferred. Check the highest ID in use before numbering a new one (tails: **B64, D91, R28**; B58 is archived).
 
 When an item is fixed, copy its block to `../archive/tech_debt_archive.md` with `✅ Fixed S<N>` and remove it here.
 
@@ -117,6 +117,7 @@ B = broken but shipped. D = deferred or partial. R = roadmap, not v1.
 | D88 | The `payments` table is never written, and one payout method names a table that does not exist | Medium, before real funds |
 | D89 | The database tests cannot be repeated from the repo alone | Low-Medium |
 | D90 | Drop the backup schema `backup_2026_12` | High, on or after 12 Jan 2027 |
+| D91 | Clear away Pollen's finished worktrees, branches and scratch files (git side done 21 Dec; Pollen's own folders pending its report) | Low |
 | R1 | Provider pitches sellers (Scenario 4) | Roadmap |
 | R2 | Multi-vendor logistics consolidation | Roadmap |
 | R3 | Reverse logistics financial flow | Roadmap |
@@ -871,5 +872,15 @@ US eliminating $800 de minimis for some corridors. Surface "expect duties" warni
 **Where:** the live database.
 **Fix:** Pam drops the schema on or after 12 Jan 2027, not before. Claude writes the statement and a check at that time.
 **Priority:** High, when the date arrives.
+
+### D91. Clear away Pollen's finished worktrees, branches and scratch files
+**What:** by S48 the repo had 14 extra worktrees beside Pam's checkout, one for every item since B51, each with its own branch, all for items already merged. They held old checkouts and loose scratch files and made `git worktree list` and `git branch` hard to read. Pollen's own folders (`.buzz\.scratch` and `.buzz\OUTBOX`) had grown to about 3.8 GB, mostly throwaway clones and a copy of a local database. None of it is in the project.
+**Where:** Pam's repo (worktrees and local branches); Pollen's `.buzz\.scratch` and `.buzz\OUTBOX`.
+**How it was done (S48, 19 to 21 Dec 2026).** Pam ran every git command. The agent proposed, checked and deleted nothing in git. A branch was removed only after a check that its content is on `main`: `git branch -d` where every commit is already in `main` by hash; `git branch -D` where `git cherry -v main` showed `-` on every line (Pam merges with `git am`, so the hashes differ from the branch's); and for two branches that showed `+` (B56, D69), `git diff <commit>~1 <commit> -- . ":(exclude)docs" | git patch-id --stable` gave the same patch-id on the branch and on `main`, because only the docs differed and Claude had archived them separately in `c0d28a6`. A worktree was removed with plain `git worktree remove` (which refuses on uncommitted changes); `--force` only for two worktrees that held nothing but an untracked `.scratch\` folder, after Pollen had reviewed every file in it (28 files: all regenerable or already in a merged commit, none holding a secret, none needed). In cmd a `^` must be quoted or replaced by `~1`: an unquoted `9ee3e7c^ 9ee3e7c` becomes the same commit twice and prints an empty diff with no error (the first attempt at the check did exactly that and proved nothing).
+**Done in git (Pam, 21 Dec):** 14 worktrees removed: d66 (it lived in `.buzz\.scratch\d66-worktree`), b51, b56, b58, d57, d68, d69, d70, d71, d74, d79, d80, d82 (the old wording branch) and d82-script-token. 15 local branches deleted, with the tip each had, which the reflog keeps: `d66-timeline-role-labels` 92707c3, `b51-app-test-runners` 0dd0fc9, `b58-identity-token-did` 9b30592, `d57-status-changed-by` fc7b347, `d68-tracking-delivery-status` 393573a, `d71-b52-mark-paid-function` 256312c, `d80-ci-workflow` 81a4048 (all `-d`); `d79-escalate-error` b6beecc, `d82-token-wording` c6ff824, `d82-script-token` 1a2f5f4, `d70-dispute-escrow-functions` 3157a77, `d74-paid-order-delivery-scan` 009c53a (`-D`, cherry showed `-`); `b56-shipment-authorization` f49d64f (patch-id 0780d654) and `d69-system-actors` cfa9f68 (patch-id b1eb42f0) (`-D`, code identical to `main`); and `docs-update` ee6ed7b (`-d`; an old Oct 2025 branch whose three commits are all on `main`, not one of Pollen's). The remote `origin/docs-update` was left alone, because removing it would be a push. `git worktree list` and `git branch` now show only `main`, at `c340b44`; CI #21 on it is green.
+**Pollen's own folders (decided by Pam, 21 Dec):** Rangkai files only. Files that belong to other projects in the same folders are not touched, whatever their name; the 25 Rangkai patches in OUTBOX and `D82-script-token.patch` are kept (that one holds the old hardcoded dev token, expired on 2026-01-12, which is also in git history before `bf3c2f6`). Pollen's manifest `RANGKAI_SCRATCH_MANIFEST_2026-12-21.txt` (in OUTBOX, kept) lists exact paths: groups 1 to 3 are cleared (item scripts, drafts and doc copies; local-database recon files with the local Postgres data directory, no server running; six throwaway clones and an old worktree folder holding three junctions into Pam's checkout), 192 paths, 149,216 files, 3,421.75 MB. Rules: exact paths from the manifest only, no wildcards, junctions removed with a non-recursive `rmdir` and never recursed through, Pam's checkout counted before and after. Five files that cannot be placed in Rangkai with certainty stay where they are.
+**Fix:** Pollen reports what was removed and what refused; Claude then moves this item to the archive as Fixed S48 with the result. Open question for Pam: whether to add one line to `agent_brief.md` (an agent may remove its own merged worktrees and branches only after Pam says so, checked by `git cherry` first).
+**Status:** git side done; Pollen's own folders pending its report.
+**Priority:** Low.
 
 **END OF OPEN TECH DEBT**
