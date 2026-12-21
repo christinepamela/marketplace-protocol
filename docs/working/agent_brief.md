@@ -22,6 +22,7 @@ Rangkai is an open protocol for cross-border small-business B2B trade: federated
 **Files and git**
 - Work on a branch named `<item id>-<short name>` (for example `b36-rating-cap`), in a separate worktree. Never commit to `main`. Never push. Never merge. Pam runs the merge and push.
 - You may create your own channel, branch, worktree and scratch files without asking, as long as they stay in your own folders and do not touch the project. List what you created in the report, and delete scratch files before you commit. Never write into Pam's own checkout (`C:\Users\chris\marketplace-protocol`) or her `.env`, and never push.
+- **Clean-up (Pam, S48, D91): you recommend, you do not delete first.** Everything you create for an item (worktree, branch, clone, scratch files and folders, outbox files) goes in a **clean-up list** at the end of your delivery report: full path, size, and "keep until merged". When Pam says the patch is merged, send a **clean-up recommendation**: the same list, with the proof for each git item (`git cherry -v main <branch>` showing `-` on every line, or the code-only patch-id check; Pam merges with `git am`, so hashes differ, and in cmd write `~1`, never an unquoted `^`) and the exact cmd lines for Pam to run. Delete nothing until Pam says go. Pam runs every git removal (worktree and branch). You may remove your own scratch files and clones after her go, from an exact-path list only: no wildcards, no `--force`, a junction removed with a plain `rmdir` before anything recursive, and never a file that belongs to another project. This does not replace the rule above: scratch inside your worktree is still deleted before you commit. (D91: 14 worktrees, 15 branches and about 3.4 GB of scratch piled up because nobody listed them.)
 - One item per branch and one item per channel. If you find another problem, report it. Do not fix it.
 - Commit messages: first line is `<item id>: what it does`. The body says what was wrong, what you changed, how you checked it. End with a `Co-authored-by:` line for yourself.
 - **Every commit** follows the message rule above, including docs-only and baseline commits: `<item id>: ...` and the `Co-authored-by:` line. (D57's second commit had neither.)
@@ -76,7 +77,7 @@ Rangkai is an open protocol for cross-border small-business B2B trade: federated
 
 Anything not listed: ask.
 
-**Next assignment (Pam, S48):** none set yet; Pam decides the queue. D82 is merged (`bf3c2f6`, option (a): the script reads its token from `RANGKAI_TEST_TOKEN`, and the CI scan no longer excludes any file). The small part of D79 is merged (`935c34f`); D79 itself stays open. D87 is done and D76 is merged.
+**Next assignment (Pam, S48):** D81 parts 1 and 2 (the last token claims in the test scripts, and the last inline lookup in `order.routes.ts`); part 3 stays open. Pam names it, so it is not a pick from the pre-approved list. It starts after Pollen's D91 clean-up report (see D91). D82 is merged (`bf3c2f6`, option (a): the script reads its token from `RANGKAI_TEST_TOKEN`, and the CI scan no longer excludes any file). The small part of D79 is merged (`935c34f`); D79 itself stays open. D87 is done and D76 is merged.
 
 ## Named exceptions (granted by Pam)
 
