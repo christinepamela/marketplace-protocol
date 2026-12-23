@@ -100,18 +100,19 @@ jobs:
             exit 1
           fi
 
-      - name: Root tests (baseline 15 suites / 192 tests)
+      - name: Root tests (baseline 16 suites / 226 tests)
         # D76 added 12 tests (root baseline 169 -> 181), D79 added 4 in
-        # dispute-escrow.test.ts (181 -> 185) and D81 added 7 in
-        # order-get-did.test.ts (185 -> 192) in a new suite (14 -> 15).
+        # dispute-escrow.test.ts (181 -> 185), D81 added 7 in
+        # order-get-did.test.ts (185 -> 192, new suite 14 -> 15) and D39
+        # added 34 in quote-errors.test.ts (192 -> 226, new suite 15 -> 16).
         run: |
           set -euo pipefail
           out=$(npx jest --silent --ci 2>&1) || { printf '%s\n' "$out" | tail -40; exit 1; }
           suites=$(printf '%s\n' "$out" | sed -n 's/^Test Suites: *\([0-9][0-9]*\) passed,.*/\1/p' | tail -1)
           tests=$(printf '%s\n' "$out" | sed -n 's/^Tests: *\([0-9][0-9]*\) passed,.*/\1/p' | tail -1)
-          echo "root jest: suites=$suites tests=$tests (baseline 15 / 192)"
-          if [ "$suites" != "15" ] || [ "$tests" != "192" ]; then
-            echo "::error::root test counts moved from the recorded baseline (15 suites / 192 tests)"
+          echo "root jest: suites=$suites tests=$tests (baseline 16 / 226)"
+          if [ "$suites" != "16" ] || [ "$tests" != "226" ]; then
+            echo "::error::root test counts moved from the recorded baseline (16 suites / 226 tests)"
             exit 1
           fi
 

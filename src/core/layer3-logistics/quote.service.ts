@@ -9,6 +9,25 @@ import {
   QuoteWithProvider,
 } from './types';
 
+/**
+ * D39: a quote request refused for a client-side reason (bad input, a missing
+ * row, a wrong state), not a database failure. The code names the HTTP status
+ * the API should answer, in the same RKxxx style as DisputeError: RK400 bad
+ * request, RK404 missing row, RK409 conflict. Database failures stay plain
+ * Error, so they still reach the client as 500.
+ */
+export type QuoteErrorCode = 'RK400' | 'RK404' | 'RK409';
+
+export class QuoteError extends Error {
+  readonly code: QuoteErrorCode;
+
+  constructor(code: QuoteErrorCode, message: string) {
+    super(message);
+    this.name = 'QuoteError';
+    this.code = code;
+  }
+}
+
 export class QuoteService {
   constructor(private supabase: SupabaseClient) {}
 
@@ -25,23 +44,29 @@ export class QuoteService {
       .eq('id', request.order_id)
       .single();
 
-    if (orderError || !order) {
-      throw new Error('Order not found');
+    if (orderError) {
+      if (orderError.code === 'PGRST116') {
+        throw new QuoteError('RK404', 'Order not found');
+      }
+      throw new Error(`Failed to get order: ${orderError.message}`);
+    }
+    if (!order) {
+      throw new QuoteError('RK404', 'Order not found');
     }
 
     if (order.status !== 'paid') {
-      throw new Error('Order must be paid before requesting quotes');
+      throw new QuoteError('RK409', 'Order must be paid before requesting quotes');
     }
 
     // Validate request data
     if (request.weight_kg <= 0) {
-      throw new Error('Weight must be greater than 0');
+      throw new QuoteError('RK400', 'Weight must be greater than 0');
     }
 
     if (request.dimensions_cm.length <= 0 || 
         request.dimensions_cm.width <= 0 || 
         request.dimensions_cm.height <= 0) {
-      throw new Error('All dimensions must be greater than 0');
+      throw new QuoteError('RK400', 'All dimensions must be greater than 0');
     }
 
     // In a real implementation, you might store the quote request
@@ -61,7 +86,7 @@ export class QuoteService {
 
     // Validate pricing (must have either sats or fiat)
     if (!input.price_sats && !input.price_fiat) {
-      throw new Error('Must provide either price_sats or price_fiat');
+      throw new QuoteError('RK400', 'Must provide either price_sats or price_fiat');
     }
 
     // Verify provider exists
@@ -71,8 +96,14 @@ export class QuoteService {
       .eq('id', input.provider_id)
       .single();
 
-    if (providerError || !provider) {
-      throw new Error('Provider not found');
+    if (providerError) {
+      if (providerError.code === 'PGRST116') {
+        throw new QuoteError('RK404', 'Provider not found');
+      }
+      throw new Error(`Failed to get provider: ${providerError.message}`);
+    }
+    if (!provider) {
+      throw new QuoteError('RK404', 'Provider not found');
     }
 
     if (isOrderQuote) {
@@ -83,12 +114,18 @@ export class QuoteService {
         .eq('id', input.order_id)
         .single();
 
-      if (orderError || !order) {
-        throw new Error('Order not found');
+      if (orderError) {
+        if (orderError.code === 'PGRST116') {
+          throw new QuoteError('RK404', 'Order not found');
+        }
+        throw new Error(`Failed to get order: ${orderError.message}`);
+      }
+      if (!order) {
+        throw new QuoteError('RK404', 'Order not found');
       }
 
       if (order.status !== 'confirmed') {
-        throw new Error('Can only quote for confirmed orders');
+        throw new QuoteError('RK409', 'Can only quote for confirmed orders');
       }
 
       // Check if provider already has a pending quote for this order
@@ -101,7 +138,7 @@ export class QuoteService {
         .maybeSingle();
 
       if (existingQuote) {
-        throw new Error('Provider already has a pending quote for this order');
+        throw new QuoteError('RK409', 'Provider already has a pending quote for this order');
       }
     }
 
@@ -113,8 +150,14 @@ export class QuoteService {
         .eq('id', input.product_id)
         .single();
 
-      if (productError || !product) {
-        throw new Error('Product not found');
+      if (productError) {
+        if (productError.code === 'PGRST116') {
+          throw new QuoteError('RK404', 'Product not found');
+        }
+        throw new Error(`Failed to get product: ${productError.message}`);
+      }
+      if (!product) {
+        throw new QuoteError('RK404', 'Product not found');
       }
 
       // Check if provider already has a pending quote for this product
@@ -127,7 +170,7 @@ export class QuoteService {
         .maybeSingle();
 
       if (existingQuote) {
-        throw new Error('Provider already has a pending quote for this product');
+        throw new QuoteError('RK409', 'Provider already has a pending quote for this product');
       }
     }
 
@@ -192,7 +235,7 @@ export class QuoteService {
     method?: string;
   }): Promise<ShippingQuote> {
     if (!input.price_fiat || input.price_fiat <= 0) {
-      throw new Error('Estimate price must be greater than 0');
+      throw new QuoteError('RK400', 'Estimate price must be greater than 0');
     }
 
     // Verify product exists
@@ -202,8 +245,14 @@ export class QuoteService {
       .eq('id', input.product_id)
       .single();
 
-    if (productError || !product) {
-      throw new Error('Product not found');
+    if (productError) {
+      if (productError.code === 'PGRST116') {
+        throw new QuoteError('RK404', 'Product not found');
+      }
+      throw new Error(`Failed to get product: ${productError.message}`);
+    }
+    if (!product) {
+      throw new QuoteError('RK404', 'Product not found');
     }
 
     // Block if the product already has an accepted standing quote —
@@ -219,7 +268,8 @@ export class QuoteService {
       .maybeSingle();
 
     if (existingAccepted) {
-      throw new Error(
+      throw new QuoteError(
+        'RK409',
         existingAccepted.is_seller_estimate
           ? 'This product already has a seller estimate'
           : 'This product already has an accepted provider quote'
@@ -254,6 +304,12 @@ export class QuoteService {
       .single();
 
     if (error) {
+      // D39: a 23505 here is the D29 partial unique index
+      // (one_accepted_standing_quote_per_product), a conflict; other database
+      // errors stay plain Error (500).
+      if (error.code === '23505') {
+        throw new QuoteError('RK409', 'This product already has an accepted standing quote');
+      }
       throw new Error(`Failed to submit seller estimate: ${error.message}`);
     }
 
@@ -392,18 +448,24 @@ export class QuoteService {
       .eq('id', quoteId)
       .single();
 
-    if (getError || !quote) {
-      throw new Error('Quote not found');
+    if (getError) {
+      if (getError.code === 'PGRST116') {
+        throw new QuoteError('RK404', 'Quote not found');
+      }
+      throw new Error(`Failed to get quote: ${getError.message}`);
+    }
+    if (!quote) {
+      throw new QuoteError('RK404', 'Quote not found');
     }
 
     // Verify quote is still pending
     if (quote.status !== 'pending') {
-      throw new Error(`Cannot accept quote with status: ${quote.status}`);
+      throw new QuoteError('RK409', `Cannot accept quote with status: ${quote.status}`);
     }
 
     // Verify quote hasn't expired
     if (new Date(quote.valid_until) < new Date()) {
-      throw new Error('Quote has expired');
+      throw new QuoteError('RK409', 'Quote has expired');
     }
 
     // Check if this order or product already has an accepted quote.
@@ -422,7 +484,7 @@ export class QuoteService {
         .maybeSingle();
 
       if (existingAccepted) {
-        throw new Error('This order already has an accepted quote');
+        throw new QuoteError('RK409', 'This order already has an accepted quote');
       }
     } else if (quote.product_id) {
       // Determine whether this is a buyer RFQ accept or a seller standing-quote accept.
@@ -474,7 +536,7 @@ export class QuoteService {
               );
             }
           } else {
-            throw new Error('This product already has an accepted quote');
+            throw new QuoteError('RK409', 'This product already has an accepted quote');
           }
         }
       }
@@ -513,6 +575,11 @@ export class QuoteService {
       .single();
 
     if (updateError) {
+      // D39: 23505 is the partial unique index on accepted standing quotes
+      // (the accept raced another accept); other errors stay 500.
+      if (updateError.code === '23505') {
+        throw new QuoteError('RK409', 'This product already has an accepted standing quote');
+      }
       throw new Error(`Failed to accept quote: ${updateError.message}`);
     }
 
@@ -611,7 +678,10 @@ export class QuoteService {
       .single();
 
     if (error) {
-      throw new Error(`Quote not found: ${error.message}`);
+      if (error.code === 'PGRST116') {
+        throw new QuoteError('RK404', 'Quote not found');
+      }
+      throw new Error(`Failed to get quote: ${error.message}`);
     }
 
     return data;

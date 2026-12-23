@@ -9,6 +9,7 @@
 import { OrderPaymentError } from '../../core/layer2-transaction/order.service';
 import { ShipmentForbiddenError } from '../../core/layer3-logistics/tracking.service';
 import { DisputeError } from '../../core/layer4-trust/dispute.service';
+import { QuoteError } from '../../core/layer3-logistics/quote.service';
 
 // Standard error codes
 export enum ErrorCode {
@@ -271,6 +272,27 @@ export function toDisputeApiError(error: unknown): unknown {
     }
     if (error.code === 'RK403') {
       return new ApiError(ErrorCode.FORBIDDEN, error.message);
+    }
+    if (error.code === 'RK404') {
+      return new ApiError(ErrorCode.NOT_FOUND, error.message);
+    }
+    return new ApiError(ErrorCode.CONFLICT, error.message);
+  }
+  return error;
+}
+
+/**
+ * D39: map a refused quote request, thrown by the quote service as
+ * `QuoteError`, onto the API's status codes. RK400 is a bad request, RK404 a
+ * missing order, provider, product or quote, and RK409 a conflict with the
+ * order, product or quote state (duplicate pending quote, not pending,
+ * expired, already accepted). Database failures are plain Error in the
+ * service and go through `toApiError` unchanged, so they stay a 500.
+ */
+export function toQuoteApiError(error: unknown): unknown {
+  if (error instanceof QuoteError) {
+    if (error.code === 'RK400') {
+      return new ApiError(ErrorCode.VALIDATION_ERROR, error.message);
     }
     if (error.code === 'RK404') {
       return new ApiError(ErrorCode.NOT_FOUND, error.message);

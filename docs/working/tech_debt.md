@@ -1,13 +1,13 @@
 # Tech Debt: open items
 
-**Last updated:** 2026-12-21 (Session 48)
+**Last updated:** 2026-12-23 (Session 49)
 **Closed items:** `../archive/tech_debt_archive.md`  |  **Companion docs:** `operations.md`, `troubleshooting.md`
 
 ---
 
 ## How to use this doc
 
-This file holds only what is still open. Check it before starting work, and add an item the same turn something is deferred. Check the highest ID in use before numbering a new one (tails: **B64, D92, R28**; B58 is archived).
+This file holds only what is still open. Check it before starting work, and add an item the same turn something is deferred. Check the highest ID in use before numbering a new one (tails: **B64, D93, R28**; B58 is archived).
 
 When an item is fixed, copy its block to `../archive/tech_debt_archive.md` with `✅ Fixed S<N>` and remove it here.
 
@@ -80,7 +80,7 @@ B = broken but shipped. D = deferred or partial. R = roadmap, not v1.
 | D30 | Cart items carry a hardcoded "Vendor" placeholder name, never populated | Medium |
 | D34 | Opportunities page "Submit quote" button resets on refresh | Low |
 | D35 | Abandoned checkout leaves open `quote_requests` rows behind | Medium |
-| D39 | Service-layer errors surface as 500 INTERNAL_ERROR instead of 4xx | Low-Medium |
+| D39 | Service-layer errors surface as 500 INTERNAL_ERROR instead of 4xx (`quote.service.ts` done S49; other services open) | Low-Medium |
 | D40 | `acceptQuote()` infers context from product-level RFQ history, misclassifying seller standin... | Medium-High |
 | D41 | Estimate-priced orders: no confirmation step, final payment not updated by a later real quote | Medium-High |
 | D42 | Buyer reminder to request a real quote when ordering against a seller estimate | Medium |
@@ -118,6 +118,7 @@ B = broken but shipped. D = deferred or partial. R = roadmap, not v1.
 | D89 | The database tests cannot be repeated from the repo alone | Low-Medium |
 | D90 | Drop the backup schema `backup_2026_12` | High, on or after 12 Jan 2027 |
 | D92 | A proper backup of the project does not exist; `marketplace-protocol - Copy` is a stale S43 snapshot, not a backup | Medium, before real funds |
+| D93 | `quote.service.ts` still ignores the error from eleven reads and two updates | Low-Medium |
 | R1 | Provider pitches sellers (Scenario 4) | Roadmap |
 | R2 | Multi-vendor logistics consolidation | Roadmap |
 | R3 | Reverse logistics financial flow | Roadmap |
@@ -464,9 +465,10 @@ Interacts with B20: weight bounds are the one matcher filter with no graceful-de
 
 ### D39. Service-layer errors surface as 500 INTERNAL_ERROR instead of 4xx
 **What:** Plain `Error` throws from service classes (e.g. `quote.service.ts` "Provider already has a pending quote", "This product already has a seller estimate") reach the API error handler untyped and return as HTTP 500 `INTERNAL_ERROR`. These are client errors (conflict/validation) and should be 4xx with proper codes. Systemic across services — routes that throw `ApiError` directly are fine; only service-layer throws are affected. Noticed S38 during D24 testing.
-**Where:** All `src/core/layer*/**.service.ts` throw sites; `src/api/core/errors.ts` / error-handler middleware.
-**Fix:** Either typed error classes in the service layer (e.g. `ConflictError`, `ValidationError` mapped to 409/400) or a mapping layer in the error handler. Decide pattern once, apply incrementally.
+**Where:** All `src/core/layer*/**.service.ts` throw sites; `src/api/core/errors.ts` / error-handler middleware. `quote.service.ts` is done (S49); the other services are open.
+**Fix:** Typed error classes in the service layer, mapped to the API's status codes the way `DisputeError` is (decided below). Apply one service at a time; `quote.service.ts` is done, the rest still need it.
 **Decided (Pam, S45):** typed error classes thrown by services and mapped by the error handler to 409/400. One service at a time, starting with `quote.service.ts`. Money services stay with Pam. Pre-approved for stage 2 for `quote.service.ts` only (Pam, S45); other services need a new approval.
+**Done for `quote.service.ts` (S49):** `QuoteError` (RK400/RK404/RK409) thrown by the service, mapped by `toQuoteApiError` to 400 `VALIDATION_ERROR` / 404 `NOT_FOUND` / 409 `CONFLICT`, and passed through the catch of the seven logistics routes that call `QuoteService`. The six lookups that tested `error || !data` now split PGRST116 (no row, 404) from any other query error (plain `Error`, 500), and `getQuote`'s `Quote not found: ${error.message}` is split the same way. Database failures stay plain `Error` on purpose: no RK500 or `DATABASE_ERROR`, because `ApiError` is operational by default and production would send the database's message to the client. Postgres 23505 on `one_accepted_standing_quote_per_product` in `submitSellerEstimate` (insert) and `acceptQuote` (update) is a 409 with a fixed message. 34 new tests in `src/api/__tests__/quote-errors.test.ts` through the routes; root jest 16 suites / 226 tests. Left for D93: the ignored `error` fields in the same file.
 **Priority:** Low-Medium. Cosmetic for dev, but misleading status codes are real API-quality debt for any future marketplace integrating against the protocol.
 
 ### D40. `acceptQuote()` infers context from product-level RFQ history, misclassifying seller standing accepts
@@ -879,5 +881,11 @@ US eliminating $800 de minimis for some corridors. Surface "expect duties" warni
 **Where:** Pam's machine; the live database; the repo on GitHub.
 **Fix:** Pam decides (class C: it involves keys and live data). (1) What a backup must cover: the repo, the files outside git, the database. (2) Where each copy lives, at least one off this machine and not in the same account. (3) How often, and who runs it. Check first what the Supabase plan already backs up. Then Claude writes the cmd lines (for the repo, `git clone --mirror` or `git bundle`; for the database, an export Pam runs herself; no key goes to an agent). Only after a real backup exists is the Copy folder refreshed, renamed or removed, and only on Pam's word.
 **Priority:** Medium, before real funds.
+
+### D93. `quote.service.ts` still ignores the error from eleven reads and two updates
+**What:** `QuoteService` destructures `{ data }` without `error` in eleven reads, and ignores the result of two `update` calls. The duplicate guards (`submitQuote`'s pending-quote checks, `submitSellerEstimate`'s existing-accepted check, `acceptQuote`'s accepted-quote checks) and the product and `quote_requests` lookups that decide buyer-RFQ context treat a failed query as "no row": a database error skips the guard, or picks the wrong context. The two updates that reject competing pending quotes in `acceptQuote` are awaited without checking their error either. Found in S49 while doing D39; not fixed there (Pam asked for a separate item).
+**Where:** `src/core/layer3-logistics/quote.service.ts`: eleven reads (`const { data: ... }` with no `error`): two in `submitQuote` (pending quote for an order, pending quote for a product), one in `submitSellerEstimate` (existing accepted quote), eight in `acceptQuote` (accepted quote for the order, product, `quote_requests` RFQ, accepted quote for the product, product for context, RFQ for context, and product and RFQ in the reject-competing branch); and the two rejection updates in `acceptQuote`.
+**Fix:** Destructure and check `error` on each read and update. A query failure is a plain `Error` (500), not a silent 'no row'; each guard that currently treats an error as no row needs the same PGRST116-and-other split D39 used for the six lookups. Related: D40 (the same inference is the design problem behind the context lookups).
+**Priority:** Low-Medium.
 
 **END OF OPEN TECH DEBT**

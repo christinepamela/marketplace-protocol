@@ -46,6 +46,15 @@
  *   `supabase/migrations/0001_mark_order_paid_with_escrow.sql`, the function
  *   Pam ran and tested on the real database (S45).
  *
+ * - `shipping_quotes` (16), `products` (17) and `quote_requests` (14),
+ *   added for D39 from Pam's `information_schema.columns` read-back of
+ *   23 December 2026 (S49), in the ordinal order she pasted. The same
+ *   read-back gave `pg_indexes` for `shipping_quotes` and `quote_requests`:
+ *   the two pkeys and `one_accepted_standing_quote_per_product` on
+ *   `shipping_quotes` (product_id) WHERE status = 'accepted' AND
+ *   context = 'seller_standing' are the unique indexes, and they are
+ *   enforced on insert and update (see `checkUnique`).
+ *
  * Anything not listed is rejected, so a renamed or invented column fails a
  * test instead of passing quietly.
  */
@@ -194,6 +203,63 @@ export const SCHEMA: Record<string, string[]> = {
     'occurred_at',
   ],
   escrow_log: ['id', 'escrow_id', 'action', 'reason', 'timestamp'],
+  // D39. Ordinal order from Pam's information_schema read-back of 23 December
+  // 2026 (S49). shipping_quotes has 16 columns; the defaults the stub applies
+  // on insert are in `defaultsFor`. The partial unique index is in
+  // `checkUnique`.
+  shipping_quotes: [
+    'id',
+    'order_id',
+    'provider_id',
+    'method',
+    'estimated_days',
+    'insurance_included',
+    'price_sats',
+    'price_fiat',
+    'currency',
+    'status',
+    'valid_until',
+    'created_at',
+    'product_id',
+    'quote_type',
+    'context',
+    'is_seller_estimate',
+  ],
+  products: [
+    'id',
+    'vendor_did',
+    'client_id',
+    'category',
+    'basic',
+    'advanced',
+    'pricing',
+    'logistics',
+    'status',
+    'visibility',
+    'stats',
+    'created_at',
+    'updated_at',
+    'last_synced_at',
+    'incoterm',
+    'require_logistics_quote',
+    'hs_code',
+  ],
+  quote_requests: [
+    'id',
+    'requester_did',
+    'product_id',
+    'origin_country',
+    'destination_country',
+    'weight_kg',
+    'dimensions_cm',
+    'incoterm',
+    'hs_code',
+    'insurance_required',
+    'status',
+    'created_at',
+    'expires_at',
+    'target_provider_id',
+  ],
 };
 
 /**
@@ -275,12 +341,113 @@ function assertColumns(table: string, row: Row): void {
   }
 }
 
+/**
+ * D39. Column defaults from Pam's information_schema read-back (23 December
+ * 2026, S49) that the quote inserts rely on: a shipping_quotes insert that
+ * omits status or context gets the table's default, as it does in Postgres.
+ */
+function defaultsFor(table: string): Row {
+  if (table === 'shipping_quotes') {
+    return {
+      insurance_included: false,
+      currency: 'USD',
+      status: 'pending',
+      created_at: new Date().toISOString(),
+      quote_type: 'order',
+      context: 'seller_standing',
+      is_seller_estimate: false,
+    };
+  }
+  return {};
+}
+
+/**
+ * D39. The unique indexes Pam read back from pg_indexes on 23 December 2026
+ * (S49): `shipping_quotes_pkey` (id), `one_accepted_standing_quote_per_product`
+ * (product_id WHERE status = 'accepted' AND context = 'seller_standing') and
+ * `quote_requests_pkey` (id). The partial index skips a null product_id, since
+ * a SQL unique index treats NULLs as distinct. A hit returns Postgres's 23505
+ * with the constraint name, the way the real index does. No other table in
+ * this fixture has a unique index modelled here.
+ */
+function checkUnique(
+  table: string,
+  rows: Row[]
+): { code: string; message: string } | null {
+  if (table !== 'shipping_quotes' && table !== 'quote_requests') return null;
+
+  const ids = new Set<unknown>();
+  for (const row of rows) {
+    if (row.id === null || row.id === undefined) continue;
+    if (ids.has(row.id)) {
+      return {
+        code: '23505',
+        message: `duplicate key value violates unique constraint "${table}_pkey"`,
+      };
+    }
+    ids.add(row.id);
+  }
+
+  if (table === 'shipping_quotes') {
+    const accepted = new Set<unknown>();
+    for (const row of rows) {
+      if (
+        row.status === 'accepted' &&
+        row.context === 'seller_standing' &&
+        row.product_id !== null &&
+        row.product_id !== undefined
+      ) {
+        if (accepted.has(row.product_id)) {
+          return {
+            code: '23505',
+            message:
+              'duplicate key value violates unique constraint ' +
+              '"one_accepted_standing_quote_per_product"',
+          };
+        }
+        accepted.add(row.product_id);
+      }
+    }
+  }
+
+  return null;
+}
+
+function compareValues(a: any, b: any): number {
+  if (a === b) return 0;
+  return a < b ? -1 : 1;
+}
+
+function sortRows(
+  rows: Row[],
+  orderBy: Array<{ column: string; ascending: boolean; nullsFirst: boolean }>
+): Row[] {
+  if (orderBy.length === 0) return rows;
+  const out = rows.slice();
+  out.sort((a, b) => {
+    for (const { column, ascending, nullsFirst } of orderBy) {
+      const av = a[column] ?? null;
+      const bv = b[column] ?? null;
+      if (av === null && bv === null) continue;
+      if (av === null) return nullsFirst ? -1 : 1;
+      if (bv === null) return nullsFirst ? 1 : -1;
+      const c = compareValues(av, bv);
+      if (c !== 0) return ascending ? c : -c;
+    }
+    return 0;
+  });
+  return out;
+}
+
 /** Minimal in-memory stand-in for the Supabase query builder. */
 export class FakeQuery implements PromiseLike<{ data: any; error: any }> {
   private filters: Array<(row: Row) => boolean> = [];
   private mode: 'select' | 'insert' | 'update' = 'select';
   private payload: Row | null = null;
   private wantSingle = false;
+  private wantMaybe = false;
+  private orderBy: Array<{ column: string; ascending: boolean; nullsFirst: boolean }> = [];
+  private limitN: number | null = null;
 
   constructor(
     private table: string,
@@ -327,15 +494,75 @@ export class FakeQuery implements PromiseLike<{ data: any; error: any }> {
     return this;
   }
 
+  neq(column: string, value: any): this {
+    this.checkColumn('neq', column);
+    // SQL `<>` is unknown for a NULL column, so those rows do not match.
+    this.filters.push(row => row[column] != null && row[column] !== value);
+    return this;
+  }
+
+  in(column: string, values: any[]): this {
+    this.checkColumn('in', column);
+    this.filters.push(row => row[column] != null && values.includes(row[column]));
+    return this;
+  }
+
+  gte(column: string, value: any): this {
+    this.checkColumn('gte', column);
+    this.filters.push(row => row[column] != null && row[column] >= value);
+    return this;
+  }
+
+  lt(column: string, value: any): this {
+    this.checkColumn('lt', column);
+    this.filters.push(row => row[column] != null && row[column] < value);
+    return this;
+  }
+
+  order(
+    column: string,
+    options: { ascending?: boolean; nullsFirst?: boolean } = {}
+  ): this {
+    this.checkColumn('order', column);
+    const ascending = options.ascending !== false;
+    this.orderBy.push({
+      column,
+      ascending,
+      nullsFirst: options.nullsFirst ?? !ascending,
+    });
+    return this;
+  }
+
+  limit(n: number): this {
+    this.limitN = n;
+    return this;
+  }
+
   single(): this {
     this.wantSingle = true;
     return this;
   }
 
+  maybeSingle(): this {
+    this.wantMaybe = true;
+    return this;
+  }
+
   private execute(): { data: any; error: any } {
+    // D39. Inject a database error on one table (and optionally one kind of
+    // query) and change nothing, the way a failed statement aborts.
+    if (this.options.queryError) {
+      const q = this.options.queryError;
+      if (q.table === this.table && (!q.mode || q.mode === this.mode)) {
+        return { data: null, error: q.error };
+      }
+    }
+
     if (this.mode === 'insert') {
-      const row = { id: this.nextId(), ...this.payload };
-      const violation = checkConstraintViolation(this.table, row);
+      const row = { id: this.nextId(), ...defaultsFor(this.table), ...this.payload };
+      const violation =
+        checkConstraintViolation(this.table, row) ||
+        checkUnique(this.table, [...this.store, row]);
       if (violation) {
         return { data: null, error: violation };
       }
@@ -369,15 +596,40 @@ export class FakeQuery implements PromiseLike<{ data: any; error: any }> {
           return { data: null, error: violation };
         }
       }
+      // D39. Unique indexes are tested on the table after the update.
+      const proposed = this.store.map(row =>
+        rows.includes(row) ? { ...row, ...this.payload } : row
+      );
+      const uniqueViolation = checkUnique(this.table, proposed);
+      if (uniqueViolation) {
+        return { data: null, error: uniqueViolation };
+      }
       rows.forEach(row => Object.assign(row, this.payload));
       return { data: this.wantSingle ? rows[0] ?? null : rows, error: null };
     }
 
+    const ordered = sortRows(rows, this.orderBy);
+    const limited = this.limitN === null ? ordered : ordered.slice(0, this.limitN);
+
     if (this.wantSingle) {
-      return rows.length === 1 ? { data: rows[0], error: null } : NOT_FOUND;
+      return limited.length === 1 ? { data: limited[0], error: null } : NOT_FOUND;
     }
 
-    return { data: rows, error: null };
+    if (this.wantMaybe) {
+      if (limited.length === 0) return { data: null, error: null };
+      if (limited.length === 1) return { data: limited[0], error: null };
+      // supabase-js: maybeSingle on more than one row is PGRST116.
+      return {
+        data: null,
+        error: {
+          code: 'PGRST116',
+          message: 'JSON object requested, multiple (or no) rows returned',
+          details: `The result contains ${limited.length} rows`,
+        },
+      };
+    }
+
+    return { data: limited, error: null };
   }
 
   then<TResult1 = { data: any; error: any }, TResult2 = never>(
@@ -398,6 +650,9 @@ export interface StubState {
   disputes: Row[];
   dispute_events: Row[];
   escrow_log: Row[];
+  shipping_quotes: Row[];
+  products: Row[];
+  quote_requests: Row[];
 }
 
 export interface StubOptions {
@@ -416,6 +671,16 @@ export interface StubOptions {
   updateError?: {
     table: string;
     payload?: Row;
+    error: { code: string; message: string };
+  };
+  /**
+   * D39. Make a query on one table fail with a database error and change
+   * nothing, the way a failed statement does. `mode` limits the failure to a
+   * select, insert or update; without it every mode on the table fails.
+   */
+  queryError?: {
+    table: string;
+    mode?: 'select' | 'insert' | 'update';
     error: { code: string; message: string };
   };
 }
@@ -624,6 +889,9 @@ export function makeState(status: OrderStatus, overrides: Row = {}): StubState {
     disputes: [],
     dispute_events: [],
     escrow_log: [],
+    shipping_quotes: [],
+    products: [],
+    quote_requests: [],
   };
 }
 

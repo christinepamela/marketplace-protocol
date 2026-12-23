@@ -14,6 +14,7 @@ import {
   ApiError,
   ErrorCode,
   NotFoundError,
+  toQuoteApiError,
   toShipmentApiError,
 } from '../core/errors';
 import { getUserDid } from '../core/utils';
@@ -361,7 +362,7 @@ router.post(
         data: quote
       });
     } catch (error) {
-      next(error);
+      next(toQuoteApiError(error));
     }
   }
 );
@@ -407,7 +408,7 @@ router.post(
         data: quote
       });
     } catch (error) {
-      next(error);
+      next(toQuoteApiError(error));
     }
   }
 );
@@ -433,7 +434,7 @@ router.get(
         data: quotes
       });
     } catch (error) {
-      next(error);
+      next(toQuoteApiError(error));
     }
   }
 );
@@ -475,7 +476,7 @@ router.get(
         data: quotes
       });
     } catch (error) {
-      next(error);
+      next(toQuoteApiError(error));
     }
   }
 );
@@ -500,7 +501,7 @@ router.get(
         data: quote
       });
     } catch (error) {
-      next(error);
+      next(toQuoteApiError(error));
     }
   }
 );
@@ -574,7 +575,7 @@ router.post(
         data: quote
       });
     } catch (error) {
-      next(error);
+      next(toQuoteApiError(error));
     }
   }
 );
@@ -599,7 +600,7 @@ router.post(
         message: 'Quote rejected'
       });
     } catch (error) {
-      next(error);
+      next(toQuoteApiError(error));
     }
   }
 );
