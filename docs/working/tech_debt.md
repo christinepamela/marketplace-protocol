@@ -7,7 +7,7 @@
 
 ## How to use this doc
 
-This file holds only what is still open. Check it before starting work, and add an item the same turn something is deferred. Check the highest ID in use before numbering a new one (tails: **B65, D93, R28**; B58 is archived).
+This file holds only what is still open. Check it before starting work, and add an item the same turn something is deferred. Check the highest ID in use before numbering a new one (tails: **B66, D93, R28**; B58 is archived).
 
 When an item is fixed, copy its block to `../archive/tech_debt_archive.md` with `✅ Fixed S<N>` and remove it here.
 
@@ -62,6 +62,7 @@ B = broken but shipped. D = deferred or partial. R = roadmap, not v1.
 | B63 | One request limit covers every route, and it does not allow for a proxy | High, before any public deploy |
 | B64 | The order completion route accepts a user ID that is a plain word | Low-Medium |
 | B65 | Route checks in the logistics routes answer 404 or 403 when the database fails | Low-Medium |
+| B66 | The SDK leaves its timeout timer running when a request fails to connect | Low |
 | D5 | No HS code on products | Medium-High |
 | D6 | Currency layer absent | Medium |
 | D7 | Provider rating field exists but isn't populated | Medium |
@@ -846,6 +847,12 @@ US eliminating $800 de minimis for some corridors. Surface "expect duties" warni
 **Where:** `src/api/routes/logistics.routes.ts`: seven `NotFoundError('... not found')` calls (four in the quote routes, three in the quote-request routes) and the `quote_requests` lookup in `POST /quotes/:id/accept`.
 **Fix:** split PGRST116 (404) from any other error (plain `Error`, 500) as D39 did, pass the resource name alone to `NotFoundError`, and check the error on the `quote_requests` lookup. Tests through the routes.
 **Priority:** Low-Medium.
+
+### B66. The SDK leaves its timeout timer running when a request fails to connect
+**What:** `HttpClient` clears its timeout only after `fetch` returns. If `fetch` rejects, the timer stays until the timeout passes, which can keep a Node process or a test run alive. It predates D48; the code is now in the shared `run()`. Found by Pollen, confirmed by Claude, S49.
+**Where:** `packages/sdk/src/client.ts` (`run`).
+**Fix:** clear the timer in a `finally`, with a test that mocks a rejected `fetch`.
+**Priority:** Low.
 
 ### D88. The `payments` table is never written
 **What:** the only code that writes `payments` has no caller, so the table stays empty for every order and cannot be used to reconcile money. `executeVendorPayout` writes to `vendor_payouts`, which does not exist (the table is `bitcoin_vendor_payouts`); it has no caller either. Found by Pollen, confirmed by Claude, S47.
