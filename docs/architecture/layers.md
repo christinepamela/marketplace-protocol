@@ -63,7 +63,7 @@ Search is one of the main reasons the protocol exists. Around 90% of businesses 
 | Filters: category, price, origin country, sample available, lead time, seller reputation | **BUILT** | `search.service.ts` line 227 |
 | Facet counts (countries, categories) | **BUILT** | `buildAggregations` |
 | Relevance score | **BUILT**, calculated in application code | `calculateRelevanceScores` |
-| Autocomplete suggestions | **BUILT**, prefix substring | `getSuggestions` |
+| Autocomplete suggestions | **PLANNED**: the unused method was removed (B39), rebuilt with the search work | none |
 | Redis search cache | **Written, not connected**: nothing imports it | `search-cache.service.ts` |
 | Federation | **Schema only**: marketplaces sync into one central table. No cross-protocol query. | `syncProducts` |
 | AI, semantic or multilingual search | **PLANNED** | none |
