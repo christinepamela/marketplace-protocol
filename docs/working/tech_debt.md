@@ -1,6 +1,6 @@
 # Tech Debt: open items
 
-**Last updated:** 2026-12-23 (Session 49)
+**Last updated:** 2026-12-26 (Session 49)
 **Closed items:** `../archive/tech_debt_archive.md`  |  **Companion docs:** `operations.md`, `troubleshooting.md`
 
 ---
@@ -47,7 +47,6 @@ B = broken but shipped. D = deferred or partial. R = roadmap, not v1.
 | B34 | Arbitration cannot be resolved; seller 48-hour deadline not enforced | High |
 | B35 | Governance actions are records only; votes not cryptographically verified | Medium-High |
 | B37 | One-sided ratings are never revealed | Medium |
-| B39 | `getSuggestions` has no caller | Low |
 | B42 | `calculateAverageRating` counts only revealed ratings, so a new rating can write 0 | Low-Medium |
 | B43 | The rating path writes `score` directly instead of going through the reputation formula | Medium-High |
 | B45 | A reputation failure after a rating is saved returns an error but keeps the rating | Low-Medium |
@@ -287,13 +286,6 @@ Interacts with B20: weight bounds are the one matcher filter with no graceful-de
 ---
 
 ## 🟡 Deferred or partial
-
-### B39. `getSuggestions` has no caller
-**What:** `SearchService.getSuggestions` (autocomplete) is not called from any route or client. B30 hardened its text handling (same normalisation and LIKE escaping), but it remains unused.
-**Where:** `src/core/layer1-catalog/search.service.ts` (line 176).
-**Fix:** Wire it to a route with the search work (B29 and D54), or remove it.
-**Decided (Pam, S45):** delete the method and the call in `scripts/test-layer1.ts`. Autocomplete is rebuilt with the B29 search work. Pre-approved for stage 2 (Pam, S45).
-**Priority:** Low.
 
 ### B42. `calculateAverageRating` counts only revealed ratings, so a new rating can write 0
 **What:** `calculateAverageRating` (`rating.service.ts:301`) builds its average from `getRatingsForUser`, which filters `.not('revealed_at', 'is', null)`. A rating stays unrevealed until both parties rate or 7 days pass, so the rating just submitted is not counted, and a vendor with no revealed ratings has `metrics.average_rating = 0` written over whatever was there. Found while closing B36; not fixed there, because B36 was limited to the cap.

@@ -179,14 +179,6 @@ async function testLayer1() {
   console.log('   Views:', updatedProduct?.stats?.views);
   console.log('   Inquiries:', updatedProduct?.stats?.inquiries);
 
-  // Test 11: Get search suggestions
-  console.log('\n--- Test 11: Get Search Suggestions for "leath" ---');
-  const suggestions = await searchService.getSuggestions('leath', 5);
-  console.log('✅ Suggestions retrieved:', suggestions.length);
-  if (suggestions.length > 0) {
-    console.log('   Suggestions:', suggestions.join(', '));
-  }
-
   // Test 12: Create a second product (different category)
   console.log('\n--- Test 12: Create Textile Product ---');
   const textileRequest: CreateProductRequest = {

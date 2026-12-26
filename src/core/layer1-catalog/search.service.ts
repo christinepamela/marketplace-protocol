@@ -247,23 +247,6 @@ export class SearchService {
       .eq('product_id', productId);
   }
 
-  /**
-   * Get search suggestions (autocomplete)
-   */
-  async getSuggestions(partialQuery: string, limit: number = 10): Promise<string[]> {
-    const { data, error } = await this.dbClient
-      .from('product_index')
-      .select('name')
-      .ilike('name', `%${escapeLikeTerm(normaliseSearchText(partialQuery))}%`)
-      .eq('status', 'active')
-      .eq('visibility', 'public')
-      .limit(limit);
-    
-    if (error) throw error;
-    
-   return Array.from(new Set(data.map((d: any) => d.name)));
-  }
-
   // ============================================================================
   // PRIVATE METHODS - QUERY BUILDING
   // ============================================================================
