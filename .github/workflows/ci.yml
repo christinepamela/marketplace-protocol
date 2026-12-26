@@ -69,6 +69,22 @@ jobs:
         # Both apps' tsc baselines (14 and 8) only hold with packages/sdk built.
         run: npm run build -w packages/sdk
 
+      - name: SDK requestWithMeta tests (baseline 1 suite / 16 tests)
+        # packages/sdk keeps its own jest config and its tests are not in the
+        # root npm test. The other file there (sdk.test.ts) is an integration
+        # suite that needs a live API, so only this file is run.
+        working-directory: packages/sdk
+        run: |
+          set -euo pipefail
+          out=$(npx jest --silent --ci tests/request-meta.test.ts 2>&1) || { printf '%s\n' "$out" | tail -40; exit 1; }
+          suites=$(printf '%s\n' "$out" | sed -n 's/^Test Suites: *\([0-9][0-9]*\) passed,.*/\1/p' | tail -1)
+          tests=$(printf '%s\n' "$out" | sed -n 's/^Tests: *\([0-9][0-9]*\) passed,.*/\1/p' | tail -1)
+          echo "sdk jest: suites=$suites tests=$tests (baseline 1 / 16)"
+          if [ "$suites" != "1" ] || [ "$tests" != "16" ]; then
+            echo "::error::SDK requestWithMeta test counts moved from the recorded baseline (1 suite / 16 tests)"
+            exit 1
+          fi
+
       - name: Install logistics-marketplace from its own lock
         working-directory: logistics-marketplace
         run: npm ci --no-audit --no-fund

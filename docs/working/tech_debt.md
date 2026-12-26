@@ -88,7 +88,6 @@ B = broken but shipped. D = deferred or partial. R = roadmap, not v1.
 | D45 | Quotes do not snapshot the declared basis they were quoted against | Medium |
 | D46 | RFQ payload is insufficient for a provider to actually quote a shipment | High for MOQ |
 | D47 | Logistics capability model gaps: no warehousing, no `updated_at`, and Incoterm asked in the ... | Low-Medium |
-| D48 | SDK discards response envelope metadata, so the protocol cannot tell a marketplace anything ... | Medium |
 | D49 | Quotes carry no destination, and the buyer pending list is scoped by product only | High |
 | D50 | Marketplace registry (fee, limit, free-period end) | High |
 | D51 | Fee ledger and live protocol and marketplace statistics | High |
@@ -524,15 +523,6 @@ Today a quote stores a price with no record of the weight, dimensions, quantity 
 Also noted, cosmetic: the codebase uses `logistics_providers`, `provider_id`, `ProviderContext` where principle 7 says "logistics", not "provider". Same class as the `/app/vendor/...` migration already flagged under The Four Types of Users.
 **Where:** `logistics_providers` schema, `logistics-marketplace/app/auth/register/page.tsx`.
 **Priority:** Low-Medium.
-
-### D48. SDK discards response envelope metadata, so the protocol cannot tell a marketplace anything about a request
-**What:** `HttpClient.request()` ends with `return (data.data !== undefined ? data.data : data) as T`. Every endpoint's envelope is unwrapped to its `data` field and everything else is thrown away. A marketplace can receive rows; it cannot receive facts *about* the call.
-
-Surfaced by D43, which returns `reused: true|false` alongside `data` to say whether an RFQ was created or refreshed. Visible to curl, invisible to any SDK consumer. Harmless today because the `ProductForm` call site discards the return value entirely — but D44's manual broadcast button needs exactly this to say "we refreshed your existing request" instead of "sent", and the alternative is folding meta into the row shape, which would leave consumers unable to distinguish row fields from metadata.
-**Where:** `packages/sdk/src/client.ts`, `request()` return.
-**Fix:** Return the envelope, or add a `requestWithMeta()` that does, so existing call sites keep working. Whichever way, it is a shared SDK change and needs a rebuild plus a check of every consuming call site — not a drive-by.
-**Decided (Pam, S45):** add `requestWithMeta()`; `request()` and existing call sites stay unchanged. Pre-approved for stage 2 (Pam, S45).
-**Priority:** Medium. Blocks D44's button copy; nothing broken until then.
 
 ### D49. Quotes carry no destination, and the buyer pending list is scoped by product only
 **What:** `shipping_quotes` has no destination or origin column (checked S43; columns: id, order_id, provider_id, method, estimated_days, insurance_included, price_sats, price_fiat, currency, status, valid_until, created_at, product_id, quote_type, context, is_seller_estimate). Per Pam, a logistics quote only makes sense for a destination. Two consequences:

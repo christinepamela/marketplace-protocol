@@ -21,7 +21,7 @@
 
 // Main client
 export { RangkaiSDK, HttpClient } from './client';
-export type { RangkaiSDKConfig } from './client';
+export type { RangkaiSDKConfig, RequestOptions, ResponseEnvelope } from './client';
 
 // Modules
 export { IdentityModule } from './modules/identity';

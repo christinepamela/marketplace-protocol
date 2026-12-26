@@ -48,12 +48,22 @@ export interface RangkaiSDKConfig {
   debug?: boolean;
 }
 
-interface RequestOptions {
+export interface RequestOptions {
   method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
   path: string;
   body?: any;
   query?: Record<string, string | number | boolean | undefined>;
   headers?: Record<string, string>;
+}
+
+/**
+ * An endpoint's response envelope: `data` plus whatever else the endpoint
+ * sent beside it (`success`, and call facts such as `reused`).
+ */
+export interface ResponseEnvelope<T = any> {
+  data: T;
+  success?: boolean;
+  [key: string]: any;
 }
 
 // ============================================================================
@@ -93,9 +103,33 @@ export class HttpClient {
   }
 
   /**
-   * Make HTTP request
+   * Make HTTP request and return the response data. When the endpoint sends
+   * an envelope (`{ success, data, ... }`), only its `data` field is returned.
    */
   async request<T = any>(options: RequestOptions): Promise<T> {
+    return this.run(options, (body) => (body.data !== undefined ? body.data : body) as T);
+  }
+
+  /**
+   * Make HTTP request and return the whole response envelope, so fields the
+   * endpoint sends beside `data` stay readable (for example `reused` on the
+   * RFQ routes). `envelope.data` is what `request()` returns for the same
+   * call. A response body without a `data` field comes back as `{ data: body }`.
+   */
+  async requestWithMeta<T = any>(options: RequestOptions): Promise<ResponseEnvelope<T>> {
+    return this.run(options, (body) =>
+      (body !== null && typeof body === 'object' && body.data !== undefined
+        ? body
+        : { data: body }) as ResponseEnvelope<T>
+    );
+  }
+
+  /**
+   * Shared request path for request() and requestWithMeta(): URL and headers,
+   * fetch, timeout, parsing and error mapping. `finish` receives the parsed
+   * body and runs inside the try/catch, so errors are mapped the same way.
+   */
+  private async run<R>(options: RequestOptions, finish: (body: any) => R): Promise<R> {
     const { method, path, body, query, headers: customHeaders } = options;
 
     // Build URL
@@ -167,8 +201,8 @@ export class HttpClient {
         });
       }
 
-      // Return data (most endpoints wrap response in { success, data })
-      return (data.data !== undefined ? data.data : data) as T;
+      // request() unwraps to `data`; requestWithMeta() keeps the envelope
+      return finish(data);
     } catch (error: any) {
       // Handle network errors
       if (error.name === 'AbortError') {
@@ -271,6 +305,15 @@ export class RangkaiSDK {
    */
   clearToken(): void {
     this.httpClient.clearToken();
+  }
+
+  /**
+   * Raw request that returns the response envelope, including fields the
+   * endpoint sent beside `data` (for example `reused`). `envelope.data` is
+   * what the module methods return.
+   */
+  async requestWithMeta<T = any>(options: RequestOptions): Promise<ResponseEnvelope<T>> {
+    return this.httpClient.requestWithMeta<T>(options);
   }
 
   /**

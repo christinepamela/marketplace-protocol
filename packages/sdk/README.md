@@ -357,6 +357,35 @@ Some endpoints don't require authentication:
 - Shipment tracking
 - Governance proposals (read-only)
 
+## Response metadata
+
+Endpoint responses wrap the payload as `{ success, data, ... }`. The module
+methods and `request()` return only `data`. `requestWithMeta()` returns the
+whole envelope, so fields the endpoint sends beside `data` stay readable:
+
+```typescript
+// POST /logistics/quote-requests sends `reused`: true when an existing open
+// request was refreshed, false when a new one was created.
+const envelope = await sdk.requestWithMeta<{ id: string }>({
+  method: 'POST',
+  path: '/logistics/quote-requests',
+  body: {
+    product_id: 'product-uuid',
+    origin_country: 'MY',
+    weight_kg: 2,
+    dimensions_cm: { length: 30, width: 30, height: 15 },
+    incoterm: 'DAP',
+  },
+});
+
+envelope.data;    // the quote request row, the same payload request() returns
+envelope.success; // true
+envelope.reused;  // true or false
+```
+
+`HttpClient.requestWithMeta()` takes the same options. A response body with no
+`data` field comes back as `{ data: body }`.
+
 ## Error Handling
 
 The SDK provides typed error classes:
