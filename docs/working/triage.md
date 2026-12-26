@@ -102,6 +102,12 @@ Pam's decisions on 26 Nov S44 are recorded here; the tables below are the triage
 - Baselines at `bf3c2f6` (unchanged since `935c34f`; D82 touched no `src/`): root `tsc` 0, `rangkai-marketplace` `tsc` 14, `logistics-marketplace` `tsc` 8 (with `packages/sdk` built), root `npm test` 14 suites / 185 tests (`92707c3` and `66258b0` had 169 and 181), `rangkai-marketplace` `npm test` 2 suites / 19 tests, `logistics-marketplace` 1 / 1.
 - Baselines at `57ab4db` (D81 added 7 tests in one new suite): root `tsc` 0, `rangkai-marketplace` `tsc` 14, `logistics-marketplace` `tsc` 8 (with `packages/sdk` built), root `npm test` 15 suites / 192 tests (`bf3c2f6` had 14 / 185), `rangkai-marketplace` `npm test` 2 suites / 19 tests, `logistics-marketplace` 1 / 1.
 
+## Decisions, S49 (23 Dec): what merged
+
+- **D39 for `quote.service.ts` merged** (`ebc48a0`; CI #28 green): client errors on the quote routes are 400, 404 or 409; database failures in the service stay 500. D39 stays open for the other services. Filed: D93 (ignored errors in the service) and B65 (the routes' own checks).
+- **Warnings:** Pam counted an unchecked commit count in a Pollen message as warning 2 of 3 and kept stage 2; a minor repeat of a slip is a warning, not a rule break (`agent_brief.md`).
+- Baselines at `ebc48a0`: root `tsc` 0, `rangkai-marketplace` `tsc` 14, `logistics-marketplace` `tsc` 8 (with `packages/sdk` built), root `npm test` 16 suites / 226 tests, `rangkai-marketplace` `npm test` 2 suites / 19 tests, `logistics-marketplace` 1 / 1.
+
 ---
 
 ## The 99 items

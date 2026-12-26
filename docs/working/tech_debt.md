@@ -7,7 +7,7 @@
 
 ## How to use this doc
 
-This file holds only what is still open. Check it before starting work, and add an item the same turn something is deferred. Check the highest ID in use before numbering a new one (tails: **B64, D93, R28**; B58 is archived).
+This file holds only what is still open. Check it before starting work, and add an item the same turn something is deferred. Check the highest ID in use before numbering a new one (tails: **B65, D93, R28**; B58 is archived).
 
 When an item is fixed, copy its block to `../archive/tech_debt_archive.md` with `✅ Fixed S<N>` and remove it here.
 
@@ -62,6 +62,7 @@ B = broken but shipped. D = deferred or partial. R = roadmap, not v1.
 | B62 | New anonymous and Nostr identities can sell and order at once; order routes do not check the order permission | Medium-High |
 | B63 | One request limit covers every route, and it does not allow for a proxy | High, before any public deploy |
 | B64 | The order completion route accepts a user ID that is a plain word | Low-Medium |
+| B65 | Route checks in the logistics routes answer 404 or 403 when the database fails | Low-Medium |
 | D5 | No HS code on products | Medium-High |
 | D6 | Currency layer absent | Medium |
 | D7 | Provider rating field exists but isn't populated | Medium |
@@ -856,6 +857,12 @@ US eliminating $800 de minimis for some corridors. Surface "expect duties" warni
 **What:** the route that completes an order lets through a caller whose ID is the word used for automatic actions. Registration cannot produce such an ID, but the check does not belong in a public route. Found by Pollen, confirmed by Claude, S47.
 **Where:** `order.routes.ts` (`POST /:id/complete`).
 **Fix:** remove the exception; automatic release calls the service directly. Do with D75.
+**Priority:** Low-Medium.
+
+### B65. Route checks in the logistics routes answer 404 or 403 when the database fails
+**What:** the product and order checks inside the logistics routes test `error || !data` and throw `NotFoundError`, so a failed query is reported as 404. D39 fixed this inside `quote.service.ts` only. In the accept route, the `quote_requests` lookup also ignores its error, so a failed query answers 403. `NotFoundError` adds "not found" itself, so these seven messages read "Product not found not found" or "Order not found not found". Found reviewing D39, S49.
+**Where:** `src/api/routes/logistics.routes.ts`: seven `NotFoundError('... not found')` calls (four in the quote routes, three in the quote-request routes) and the `quote_requests` lookup in `POST /quotes/:id/accept`.
+**Fix:** split PGRST116 (404) from any other error (plain `Error`, 500) as D39 did, pass the resource name alone to `NotFoundError`, and check the error on the `quote_requests` lookup. Tests through the routes.
 **Priority:** Low-Medium.
 
 ### D88. The `payments` table is never written
